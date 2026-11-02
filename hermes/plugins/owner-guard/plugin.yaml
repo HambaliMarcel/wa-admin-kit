@@ -1,0 +1,9 @@
+name: owner-guard
+version: "1.0.0"
+description: "Shared WhatsApp bot: owners keep their assistant, strangers go to the tool-less admin profile; /admin lets an owner test the admin, /back returns."
+author: wa-admin-kit
+hooks:
+  - pre_gateway_dispatch
+  - pre_tool_call
+  - pre_llm_call
+  - transform_llm_output

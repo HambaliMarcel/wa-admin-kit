@@ -1,0 +1,12 @@
+# secrets and live data never go in this repo
+.env
+*.db
+*.db-*
+business.yaml
+peak.json
+modes.json
+*.log
+tools/sim/R*/
+tools/sim/S*/
+tools/sim/C*/
+__pycache__/

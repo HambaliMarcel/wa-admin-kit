@@ -1,0 +1,20 @@
+--- a/plugins/platforms/whatsapp/adapter.py
++++ b/plugins/platforms/whatsapp/adapter.py
+@@ -272,6 +272,8 @@
+         self._bridge_script: str = extra.get("bridge_script", str(self._DEFAULT_BRIDGE_DIR / "bridge.js"))
+         self._session_path = Path(extra.get("session_path", get_hermes_dir("platforms/whatsapp/session", "whatsapp/session")))
+         self._reply_prefix: Optional[str] = extra.get("reply_prefix")
++        # Uranium local patch (2026-11-01): honour platforms.whatsapp.reply_to_mode: off (no quoted bubble)
++        self._reply_to_mode: str = getattr(config, "reply_to_mode", "first") or "first"
+         self._dm_policy = str(_extra_or_secret(extra, "dm_policy", "WHATSAPP_DM_POLICY", "pairing")).strip().lower()
+         self._allow_from = self._coerce_allow_list(self._select_dm_allowlist(extra, ("WHATSAPP_ALLOWED_USERS",), _wenv))
+         self._group_policy = str(_extra_or_secret(extra, "group_policy", "WHATSAPP_GROUP_POLICY", "pairing")).strip().lower()
+@@ -594,7 +596,7 @@
+             last_message_id = None
+             for idx, chunk in enumerate(chunks):
+                 payload: Dict[str, Any] = {"chatId": chat_id, "message": chunk}
+-                if reply_to and idx == 0:
++                if reply_to and idx == 0 and self._reply_to_mode != "off":
+                     payload["replyTo"] = reply_to  # Reply-to on the first chunk only.
+                 result = await self._post_bridge_message("send", payload, timeout=30)
+                 if not result.success:

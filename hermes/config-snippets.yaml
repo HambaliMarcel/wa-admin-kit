@@ -1,0 +1,48 @@
+# Merge these into <HERMES_HOME>/config.yaml (the DEFAULT profile's config). Do not paste blindly: if a key already
+# exists (gateway:, platforms:, display:, plugins:), add to it - YAML keeps only the LAST copy of a duplicated key, and
+# a second "gateway:" block once silently emptied the routes.
+
+gateway:
+  multiplex_profiles: true
+  profile_routes:                 # first match wins; the owners keep the default profile (their own assistant)
+    - name: owner-1
+      platform: whatsapp
+      chat_id: '6281200000001'     # owner phone, international format, no "+"
+      profile: default
+    - name: owner-2
+      platform: whatsapp
+      chat_id: '6281200000002'
+      profile: default
+    # - name: owner-1-lid          # WhatsApp may also show an owner as "<digits>@lid"; add it once the log shows it
+    #   platform: whatsapp
+    #   chat_id: '123456789012345@lid'
+    #   profile: default
+    - name: bot-self-chat
+      platform: whatsapp
+      chat_id: '6281200000009'     # the bot's own number
+      profile: default
+    - name: admin-everyone-else    # catch-all: every other WhatsApp DM goes to the admin profile
+      platform: whatsapp
+      profile: admin
+
+platforms:
+  whatsapp:
+    enabled: true
+    gateway_restart_notification: false   # no "shutting down / back online" notices to customers
+    reply_to_mode: 'off'                  # no quoted bubble on replies (needs patches/whatsapp-reply-to-mode.patch)
+
+display:
+  platforms:
+    whatsapp:
+      streaming: false                    # the admin sends its reply as separate bubbles
+
+plugins:
+  enabled:
+    - owner-guard                         # keep it LAST in the list
+
+# and in <HERMES_HOME>/.env (the default profile's secrets):
+#   WHATSAPP_ENABLED=true
+#   WHATSAPP_MODE=bot
+#   WHATSAPP_ALLOWED_USERS=*        # every DM is admitted (the routes decide who gets what)
+#   WHATSAPP_DM_POLICY=allowlist
+#   WHATSAPP_GROUP_POLICY=disabled  # the admin never answers in groups

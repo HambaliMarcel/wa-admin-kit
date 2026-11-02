@@ -1,0 +1,22 @@
+# The admin profile: what strangers on the WhatsApp bot talk to. Copy this folder's contents into
+# <HERMES_HOME>/profiles/<admin profile>/ (see SETUP.md). The owner-guard plugin in the default profile routes
+# everyone except the owners here.
+model:
+  default: claude-sonnet-5-5
+  provider: anthropic
+  base_url: https://api.anthropic.com
+  api_mode: anthropic_messages
+  supports_vision: true
+  reasoning_echo: false
+reasoning_effort: low
+plugins:
+  enabled:
+    - wa-admin
+# No tools on any platform; the wa-admin plugin also strips any that slip in and blocks every tool call.
+platform_toolsets:
+  whatsapp: []
+  cli: []
+mcp_servers: {}
+memory:
+  memory_enabled: false
+  user_profile_enabled: false

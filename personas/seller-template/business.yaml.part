@@ -1,0 +1,33 @@
+# Merge these keys into business.yaml for an online seller (everything else as in business.example.yaml).
+offer: Toko {NAMA_TOKO}
+customer_word: calon pembeli
+funnel: |
+  You sort WhatsApp chats between an automated shop admin and a prospect buyer for an online shop selling
+  {JENIS_PRODUK} (TODO: price range). Read the whole chat and place the PROSPECT in the funnel:
+  - cold: only general questions (price, material, catalogue), no concrete plan, or just browsing.
+  - warm: concrete interest - asks about a specific product + variant/size, stock, shipping cost to their city, payment
+    methods, or bulk/reseller prices.
+  - hot: ready to buy - picked product + variant + quantity, gives an address, asks where to pay, sends proof of
+    transfer, or negotiates a final price.
+  Not prospects, so stage "cold": a buyer complaining about a past order, a supplier/agency offering services, a
+  scammer. Their questions still go in owner_questions.
+deal:
+  title: PESANAN SIAP
+  when: |
+    true only when the buyer clearly agreed to buy specific products at a stated price (said yes to the admin's order
+    summary, "oke ambil", "gas checkout", asked where to transfer for that order). Not for "nanti dulu" or open
+    negotiation.
+  fields:
+    bk_dates: [Pesanan, "products, variants and quantities agreed"]
+    bk_people: [Kirim ke, "shipping city / address if given"]
+    bk_price: [Total, "agreed total and per-item price, plus shipping if known"]
+follow_up:
+  text_id: "Halo Kak, {NAMA_ADMIN} dari {NAMA_TOKO} 😊 Mau cek aja, jadi diambil kak? Kalau masih ada yg mau ditanya, kabarin aja ya"
+  text_en: "Hi, {NAMA_ADMIN} from {NAMA_TOKO} 😊 Just checking in - still interested? Happy to help with anything"
+peak_calendar:
+  enabled: false
+page:
+  name: "{NAMA_TOKO}"
+  where: "{KOTA}"
+  price: "{KISARAN HARGA}"
+  listing: ""

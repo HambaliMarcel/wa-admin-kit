@@ -1,0 +1,32 @@
+# Merge these keys into business.yaml for a customer-service desk (everything else as in business.example.yaml).
+# Here "hot" means "needs a human now", and the "deal" notice is an escalation ticket for the team.
+offer: CS {NAMA_BISNIS}
+customer_word: pelanggan
+funnel: |
+  You sort WhatsApp chats between an automated customer-service admin and a customer of {NAMA_BISNIS}
+  ({APA YANG DIJUAL / DILAYANI}). Read the whole chat and place the CUSTOMER:
+  - cold: a question the admin answered fully (info, how-to, hours, prices), nothing left to do.
+  - warm: an open issue that may need the team - a problem not solved by the standard steps, a request needing a
+    human check (order status, account), or a prospect asking to buy / sign up.
+  - hot: needs the team now - money lost or charged wrongly, damaged/wrong item, account security, a refund or
+    cancellation request, an angry customer threatening a review/report, or a ready-to-buy prospect.
+  Not customers, so stage "cold": vendors offering services, scammers.
+deal:
+  title: ESKALASI
+  when: |
+    true when the admin told the customer the case is passed to the team (or the customer asked for a human) and the
+    problem is clear enough for the team to act on. Not for questions the admin already answered.
+  fields:
+    bk_dates: [Masalah, "the problem in one line"]
+    bk_people: [Data, "order number / account / product / time of the incident, whatever was given"]
+    bk_price: [Diminta, "what the customer wants (refund, replacement, fix, callback)"]
+follow_up:
+  text_id: "Halo Kak, {NAMA_ADMIN} dari {NAMA_BISNIS} 😊 Mau cek aja, masalahnya udah beres kak? Kalau belum, kabarin aja ya"
+  text_en: "Hi, {NAMA_ADMIN} from {NAMA_BISNIS} 😊 Just checking in - is everything sorted? Let me know if not"
+peak_calendar:
+  enabled: false
+page:
+  name: "{NAMA_BISNIS} · CS"
+  where: ""
+  price: ""
+  listing: ""

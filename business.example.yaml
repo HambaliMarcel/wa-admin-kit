@@ -1,0 +1,80 @@
+# One file describes the business. Copy it to <HERMES_HOME>/profiles/<admin profile>/business.yaml and edit.
+# The wa-admin plugin, the owner-guard plugin and the web page all read it. The persona's facts, prices and tone live
+# in SOUL.md / VOICE.md next to it; this file only holds what the code needs.
+#
+# This example is the apartment-rental admin the kit was built for. personas/seller-template and personas/cs-template
+# show the values to change for an online seller or a customer-service desk.
+
+admin_name: Cindy                    # the persona's name, as prospects see it
+brand: NestHaven Arunika             # how the admin introduces where it is from
+offer: Arunika 1BR                   # short label in the owners' WhatsApp notices ("Pertanyaan dari Budi - Arunika 1BR")
+customer_word: calon penyewa         # what notices call the person chatting: "calon pembeli", "pelanggan", ...
+country_code: "62"                   # phone numbers are recognised by this prefix
+
+# The owners get recaps, questions, booking notices and the morning digest, can test the admin with /admin, and are
+# never warned or blocked. phone = international format without "+".
+owners:
+  - name: Owner One
+    phone: "6281200000001"
+  - name: Owner Two
+    phone: "6281200000002"
+bot_phone: "6281200000009"           # the WhatsApp number the bot runs on (its own self-chat is ignored)
+
+bridge_url: http://127.0.0.1:3000/send   # Hermes' Baileys WhatsApp bridge
+page_url: http://127.0.0.1:8750/          # the leads page; use the tailnet / LAN address if you open it from a phone
+timezone: Asia/Jakarta               # IANA name: every "what time is it" and "which day" uses this zone
+timezone_label: WIB                  # how that zone is written in messages
+# business_phone: "62..."            # number given to a stranger who reaches the owners' profile (default: bot_phone)
+# idr_per_usd: 16500                 # for the Rp cost shown on the leads page
+# prices:                            # USD per million tokens [input, output, cache read, cache write], by model name
+#   sonnet: [2.0, 10.0, 0.10, 2.50]
+#   haiku: [0.10, 0.50, 0.01, 0.125]
+
+models:
+  admin: claude-sonnet-5-5           # writes every reply (SOUL.md + VOICE.md)
+  admin_effort: low                  # low was enough in 20-chat simulations; medium costs ~20% more
+  helper: claude-haiku-5-5           # funnel classifier (and the voice pass when admin is a Haiku model)
+
+human_delay: true                    # first bubble waits 8-25 s (15-45 s at night) with "typing..." shown
+
+# The funnel classifier's view of the business: what is sold and what cold / warm / hot mean here.
+funnel: |
+  You sort WhatsApp chats between an automated rental admin ("Cindy") and a prospect for one apartment
+  (Arunika Park 1BR, Kota Mandalasari; Rp380 rb/hari, Rp2,5 jt/minggu, Rp5,8 jt/bulan, Rp69,6 jt/tahun). Read the whole chat
+  and place the PROSPECT in the funnel:
+  - cold: only general questions (price, facilities, location), no concrete plan, or not interested / just browsing.
+  - warm: concrete interest - gives or asks about a move-in time, duration, number of people, parking, availability for
+    dates, or wants to schedule a survey.
+  - hot: ready to commit - wants to book / lock dates, pay, DP, transfer, sign a contract, negotiate a final price, or a
+    survey is set for a specific day soon, or moving in within ~2 weeks.
+  Not prospects, so stage "cold": a guest already staying who complains, a broker/agent asking for commission, a
+  scammer. Their questions still go in owner_questions.
+
+# When the classifier calls a chat "deal ready" (the owners get one ready-to-act notice).
+deal:
+  title: BOOKING SIAP
+  when: |
+    true only when the prospect clearly agreed to book concrete dates/duration at a stated price (said yes to
+    the admin's summary, "deal", "gas booking", "oke ambil", asked where to transfer for those dates). Not for "nanti dulu",
+    "mikir dulu", or open negotiation.
+  # three free-text fields the classifier fills, shown in the notice under these labels
+  fields:
+    bk_dates: [Tanggal, "what dates / duration were agreed"]
+    bk_people: [Orang, "how many people"]
+    bk_price: [Harga, "the agreed total and rate, e.g. \"Rp760rb (2 malam x 380rb)\""]
+
+follow_up:                           # used only when composing a personal follow-up fails
+  text_id: "Halo Kak, Cindy dari NestHaven Arunika 😊 Mau cek aja, masih ada yang bisa aku bantu? Kalau mau lanjut, kabarin aja ya"
+  text_en: "Hi, Cindy here from NestHaven Arunika 😊 Just checking in, anything else I can help with? If you'd like to go ahead, just let me know"
+
+# Long weekends / holidays from Google's Indonesian holiday calendar (rentals, travel). Off for most sellers.
+peak_calendar:
+  enabled: true
+  note: "harian Rp470 rb/malam, lihat aturan nego peak"
+
+# Shown at the top of the web page.
+page:
+  name: Apartemen Arunika Park 1BR Furnished, lantai 17
+  where: Jl. Melati Harapan No. 88, Sukasari, Kota Mandalasari
+  price: Rp380 rb/hari · Rp2,5 jt/minggu · Rp5,8 jt/bulan · Rp69,6 jt/tahun
+  listing: ""
