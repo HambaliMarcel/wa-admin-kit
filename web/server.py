@@ -32,17 +32,19 @@ POSTS = {"/api/leads/settings": leads_api.save_settings, "/api/leads/lead": lead
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 MAX_BODY = 20000
 COOKIE = "wa_admin"
-HEADERS = {"Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+# The page's own files. They hold nothing private, and the login form needs the first two.
+FILES = {"/app.css": "text/css; charset=utf-8", "/geist.woff2": "font/woff2", "/app.js": "text/javascript; charset=utf-8"}
+HEADERS = {"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
                                       "connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; "
                                       "frame-ancestors 'none'",
            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
 LOGIN = """<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Masuk</title><style>body{font:16px system-ui,sans-serif;max-width:320px;margin:15vh auto;padding:0 16px}
-input,button{font:inherit;width:100%;box-sizing:border-box;padding:8px;margin-top:8px}</style></head>
-<body><form method="post" action="/login"><label for="t">Token halaman leads</label>
-<input type="password" id="t" name="token" autocomplete="current-password" required autofocus>
-<button type="submit">Masuk</button></form></body></html>"""
+<meta name="color-scheme" content="dark"><title>Masuk</title><link rel="stylesheet" href="/app.css"></head>
+<body class="login"><form class="sheet" method="post" action="/login"><h1>Halaman leads</h1><label for="t">Token</label>
+<input type="password" id="t" name="token" autocomplete="current-password" required autofocus>%s
+<button class="btn solid" type="submit">Masuk</button></form></body></html>"""
+WRONG = '<p class="error" role="alert">Tokennya salah.</p>'
 
 
 def is_loopback(host):
@@ -120,8 +122,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400); return
         self._send(body, ctype, headers=[("Content-Disposition", f'attachment; filename="{filename}"')])
 
-    def _login_form(self, status=200):
-        self._send(LOGIN.encode(), "text/html; charset=utf-8", status=status)
+    def _login_form(self, status=200, note=""):
+        self._send((LOGIN % note).encode(), "text/html; charset=utf-8", status=status)
 
     def _host_name(self):
         try:
@@ -160,6 +162,8 @@ class Handler(BaseHTTPRequestHandler):
         page = u.path in ("/", "/index.html")
         if u.path == "/api/leads/bookings.ics":
             self._feed(qs.get("key", [""])[0])
+        elif u.path in FILES:
+            self._send((HERE / u.path[1:]).read_bytes(), FILES[u.path], "no-cache")
         elif not self._authorised():
             self._login_form() if page else self.send_error(401)
         elif page:
@@ -226,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
         token = self.server.token
         given = parse_qs(raw.decode("utf-8", "replace")).get("token", [""])[0]
         if not token or not _same(given, token):
-            self._login_form(401); return
+            self._login_form(401, WRONG); return
         self.send_response(303)
         self.send_header("Location", "/")
         self.send_header("Set-Cookie", f"{COOKIE}={_session(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000")

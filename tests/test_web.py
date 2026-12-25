@@ -1,6 +1,7 @@
 """The leads page over real HTTP, on a free loopback port."""
 import http.client
 import json
+import re
 import threading
 import unittest
 from urllib.parse import urlencode
@@ -76,8 +77,20 @@ class Local(Base):
             self.assertIn("frame-ancestors 'none'", h["Content-Security-Policy"])
             self.assertEqual((h["X-Content-Type-Options"], h["Referrer-Policy"]), ("nosniff", "no-referrer"))
 
-    def test_page_loads_nothing_from_outside(self):
-        self.assertNotIn(b"fonts.googleapis", self.request("GET", "/")[2])
+    def test_page_loads_only_its_own_files(self):
+        status, headers, page = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertNotIn("unsafe-inline", headers["Content-Security-Policy"])
+        self.assertIsNone(re.search(rb"<style|<script>|\sstyle=|\son\w+=", page))         # the policy would block these
+        linked = [m.decode() for m in re.findall(rb'(?:src|href)="([^"#]+)"', page) if not m.startswith(b"data:")]
+        linked += [m.decode() for m in re.findall(rb"url\((\w[^:)]*)\)", self.request("GET", "/app.css")[2])]
+        self.assertEqual(sorted(linked), ["app.css", "app.js", "geist.woff2"])
+        for name in linked:
+            self.assertEqual(self.request("GET", "/" + name)[0], 200, name)
+
+    def test_every_id_the_script_uses_is_on_the_page(self):
+        page, script = (self.request("GET", path)[2].decode() for path in ("/", "/app.js"))
+        self.assertLessEqual(set(re.findall(r"\$\('([\w-]+)'\)", script)), set(re.findall(r'id="([\w-]+)"', page)))
 
     def test_non_numeric_booking_id_is_a_400(self):
         body = json.dumps({"action": "delete", "id": "x"}).encode()
@@ -140,6 +153,10 @@ class WithToken(Base):
         pair = cookie.split(";")[0]
         self.assertEqual(self.request("GET", "/api/leads", headers={"Cookie": pair})[0], 200)
         self.assertIn(b'id="msgs"', self.request("GET", "/", headers={"Cookie": pair})[2])
+
+    def test_login_form(self):
+        self.assertIn("Tokennya salah", self.login("wrong")[2].decode())
+        self.assertEqual(self.request("GET", "/app.css")[0], 200)                    # the form needs it before the login
 
     def test_feed_takes_its_key_instead_of_the_token(self):
         auth = {"Authorization": "Bearer " + self.token}

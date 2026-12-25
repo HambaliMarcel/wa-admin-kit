@@ -3,452 +3,147 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>WhatsApp Leads</title>
-<style>
-/* A messaging console in a bench palette: chats on the left, the conversation in the middle,
-   the lead and the admin's instructions on the right. Funnel: cold = slate, warm = amber, hot = the orange lamp. */
-:root{
-  --body:#d9d5cc; --body-2:#cdc8be; --panel:#e6e2da; --edge:#b4ad9f; --hi:rgba(255,255,255,.55);
-  --ink:#1c1e21; --ink-2:#55585d; --accent:#d4541b; --accent-ink:#9c3a0d;
-  --bub-in:#f3f0ea; --bub-admin:#dfe9e3; --bub-admin-edge:#b7cfc1; --bub-owner:#d4541b; --bub-owner-ink:#fff;
-  --cold:#5f7486; --warm:#b5841a; --hot:#d4541b; --ok:#2f8a55; --bad:#b8352f;
-  --ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --num:ui-monospace,Consolas,monospace;
-  color-scheme:light;
-}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --body:#1b1d20; --body-2:#2a2d31; --panel:#222428; --edge:#363a3f; --hi:rgba(255,255,255,.04);
-  --ink:#e6e2da; --ink-2:#a3a097; --accent:#ef6a2c; --accent-ink:#f39060;
-  --bub-in:#2c3035; --bub-admin:#1d332b; --bub-admin-edge:#2c4d40; --bub-owner:#c9541f; --bub-owner-ink:#fff;
-  --cold:#8aa1b4; --warm:#e0b54e; --hot:#ef6a2c; --ok:#5fc48a; --bad:#ec6a62; color-scheme:dark;
-}}
-:root[data-theme="dark"]{
-  --body:#1b1d20; --body-2:#2a2d31; --panel:#222428; --edge:#363a3f; --hi:rgba(255,255,255,.04);
-  --ink:#e6e2da; --ink-2:#a3a097; --accent:#ef6a2c; --accent-ink:#f39060;
-  --bub-in:#2c3035; --bub-admin:#1d332b; --bub-admin-edge:#2c4d40; --bub-owner:#c9541f; --bub-owner-ink:#fff;
-  --cold:#8aa1b4; --warm:#e0b54e; --hot:#ef6a2c; --ok:#5fc48a; --bad:#ec6a62; color-scheme:dark;
-}
-*{box-sizing:border-box}
-html,body{height:100%}
-body{margin:0;background:var(--body);color:var(--ink);font:14.5px/1.5 var(--ui);font-stretch:96%;-webkit-font-smoothing:antialiased;
-  display:flex;flex-direction:column;height:100dvh;overflow:hidden}
-::selection{background:var(--accent);color:#fff}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-::-webkit-scrollbar{width:9px;height:9px} ::-webkit-scrollbar-thumb{background:var(--edge);border-radius:5px;border:2px solid transparent;background-clip:padding-box}
-.n{font-family:var(--num);font-variant-numeric:tabular-nums}
-a{color:var(--accent-ink);text-underline-offset:3px}
-button{font:inherit;color:inherit}
-textarea,input[type=text],input[type=search],input[type=date],select{width:100%;font:14px/1.45 var(--ui);color:var(--ink);background:var(--body);border:1px solid var(--edge);
-  border-radius:8px;padding:8px 10px;caret-color:var(--accent);resize:vertical}
-
-/* top bar */
-.bar{display:flex;align-items:center;gap:10px 16px;padding:10px max(16px,env(safe-area-inset-left));border-bottom:1px solid var(--edge);
-  background:var(--panel);flex:none;flex-wrap:wrap}
-.bar .back{color:var(--ink-2);text-decoration:none;font-size:13px}
-.bar .back:hover{color:var(--ink)}
-.bar h1{font:700 19px/1 var(--ui);font-stretch:82%;margin:0;letter-spacing:-.01em}
-.bar .unit{font-size:13px;color:var(--ink-2)}
-.chips{display:flex;gap:6px;flex-wrap:wrap}
-.chip{font-size:12.5px;border:1px solid var(--edge);border-radius:99px;padding:2px 10px;background:var(--body)}
-.chip b{font:600 12.5px var(--num)}
-.bar .right{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.lamp{display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:13px}
-.lamp i{width:10px;height:10px;border-radius:50%;background:#6b6f74}
-.lamp[data-on="1"] i{background:#3aa66a;box-shadow:0 0 0 3px color-mix(in srgb,#3aa66a 25%,transparent)}
-.lamp[data-on="0"] i{background:var(--bad)}
-.btn{appearance:none;cursor:pointer;border:1px solid var(--edge);background:linear-gradient(var(--hi),transparent 60%),var(--body-2);border-radius:7px;
-  padding:6px 12px;font:600 13px var(--ui);font-stretch:90%;display:inline-flex;align-items:center;gap:6px}
-.btn:active{transform:translateY(1px)}
-.btn[disabled]{opacity:.55;cursor:progress}
-.btn.go{background:var(--accent);border-color:var(--accent);color:#fff}
-.btn.icon{padding:6px 8px}
-
-/* three panes */
-.app{flex:1;min-height:0;display:grid;grid-template-columns:330px minmax(0,1fr) 340px;gap:12px;padding:12px max(12px,env(safe-area-inset-left))}
-.pane{background:var(--panel);border:1px solid var(--edge);border-radius:12px;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.pane-head{padding:12px 14px 10px;border-bottom:1px solid var(--edge);flex:none}
-.pane-head h2{font:650 15px var(--ui);font-stretch:88%;margin:0}
-.scroll{overflow:auto;min-height:0;flex:1}
-
-/* chat list */
-.seg{display:flex;border:1px solid var(--edge);border-radius:8px;overflow:hidden;background:var(--body);margin:10px 0 8px}
-.seg button{appearance:none;border:0;background:none;flex:1;padding:6px 4px;font:600 12.5px var(--ui);font-stretch:88%;color:var(--ink-2);cursor:pointer;white-space:nowrap}
-.seg button+button{border-left:1px solid var(--edge)}
-.seg button[aria-pressed="true"]{background:var(--ink);color:var(--body)}
-.seg button .c{font:500 11px var(--num);opacity:.8;margin-left:3px}
-.item{all:unset;box-sizing:border-box;display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:2px 10px;width:100%;padding:10px 14px;cursor:pointer;
-  border-bottom:1px solid color-mix(in srgb,var(--edge) 55%,transparent)}
-.item:hover{background:color-mix(in srgb,var(--body-2) 55%,transparent)}
-.item[aria-current="true"]{background:var(--body-2);box-shadow:inset 3px 0 0 var(--accent)}
-.av{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font:700 15px var(--ui);color:#fff;grid-row:span 2;position:relative;flex:none}
-.av.sm{width:34px;height:34px;font-size:13px}
-.av i{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:var(--accent);border:2px solid var(--panel)}
-.item .nm{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.item .tm{font:11.5px var(--num);color:var(--ink-2);text-align:right}
-.item .last{font-size:13px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;grid-column:2}
-.item .tags{grid-column:3;display:flex;gap:4px;justify-content:flex-end;align-items:center}
-.pill{font:600 10.5px var(--ui);letter-spacing:.04em;text-transform:uppercase;border-radius:4px;padding:1px 6px;color:#fff;white-space:nowrap}
-.pill.out{background:none;color:var(--ink-2);border:1px solid var(--edge)}
-.empty{color:var(--ink-2);font-size:13.5px;padding:18px 14px;text-align:center}
-
-/* conversation */
-.chat-head{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--edge);flex:none;flex-wrap:wrap}
-.chat-head .who{min-width:0}
-.chat-head .who b{display:block;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chat-head .who small{font-size:12px;color:var(--ink-2)}
-.chat-head .ctl{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.chat-head .seg{margin:0}
-.chat-head .seg button{flex:none;padding:5px 10px}
-.mobile-back{display:none}
-.msgs{padding:16px 16px 8px;display:flex;flex-direction:column;gap:10px;background:
-  radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--edge) 45%,transparent) 1px,transparent 0) 0 0/18px 18px}
-.day{align-self:center;font:11.5px var(--num);color:var(--ink-2);background:var(--panel);border:1px solid var(--edge);border-radius:99px;padding:1px 10px}
-.msg{max-width:min(78%,560px);padding:8px 11px 6px;border-radius:12px;font-size:14px;line-height:1.45;white-space:pre-wrap;word-wrap:break-word;
-  box-shadow:0 1px 1px rgba(0,0,0,.06)}
-.msg .meta{display:flex;justify-content:space-between;gap:12px;font-size:11.5px;margin-bottom:2px;opacity:.75}
-.msg .meta b{font-weight:650}
-.msg.prospect{align-self:flex-start;background:var(--bub-in);border:1px solid var(--edge);border-top-left-radius:4px}
-.msg.admin{align-self:flex-end;background:var(--bub-admin);border:1px solid var(--bub-admin-edge);border-top-right-radius:4px}
-.msg.owner{align-self:flex-end;background:var(--bub-owner);color:var(--bub-owner-ink);border-top-right-radius:4px}
-.msg.follow-up{align-self:flex-end;background:transparent;border:1px dashed var(--edge);border-top-right-radius:4px}
-.msg.ignored{align-self:flex-start;background:transparent;border:1px dashed var(--bad);border-top-left-radius:4px;opacity:.75}
-/* one admin reply goes out as several WhatsApp bubbles: show them the same way, tucked together */
-.msg.cont{margin-top:-7px}
-.msg.admin.cont,.msg.follow-up.cont{border-top-right-radius:12px}
-.msg.prospect.cont,.msg.ignored.cont{border-top-left-radius:12px}
-.note-line{align-self:center;font-size:12px;color:var(--ink-2);text-align:center;max-width:80%}
-.compose{border-top:1px solid var(--edge);padding:10px 12px;flex:none;display:grid;gap:6px}
-.compose .row{display:flex;gap:8px;align-items:flex-end}
-.compose textarea{resize:none;min-height:42px;max-height:140px;border-radius:20px;padding:10px 14px}
-.send{width:42px;height:42px;border-radius:50%;border:0;background:var(--accent);color:#fff;display:grid;place-items:center;cursor:pointer;flex:none}
-.send svg{width:18px;height:18px;fill:currentColor}
-.send[disabled]{opacity:.5}
-.compose .opt{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:12px;color:var(--ink-2)}
-.compose label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
-.welcome{margin:auto;max-width:440px;text-align:center;padding:24px;color:var(--ink-2)}
-.welcome h2{color:var(--ink);font:650 18px var(--ui);margin:0 0 6px}
-
-/* right panel */
-.sec{padding:12px 14px;border-bottom:1px solid var(--edge)}
-.sec h3{font:650 13px var(--ui);font-stretch:88%;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-2);margin:0 0 8px}
-.sum{margin:0 0 8px;font-size:13.5px}
-.facts{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:13.5px;margin:0}
-.facts dt{color:var(--ink-2)}
-.facts dd{margin:0}
-.lbl{display:block;font-size:12.5px;color:var(--ink-2);margin:8px 0 4px}
-.saved{font-size:12px;color:var(--ok);margin-left:8px}
-.feed{list-style:none;margin:0;padding:0}
-.feed li{display:grid;grid-template-columns:28px 1fr;gap:2px 10px;padding:8px 0;border-bottom:1px solid color-mix(in srgb,var(--edge) 50%,transparent);font-size:13px}
-.feed li:last-child{border-bottom:0}
-.feed .dot{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:700 11px var(--ui);color:#fff;grid-row:span 2}
-.feed .top{display:flex;justify-content:space-between;gap:8px}
-.feed .top b{font-weight:650}
-.feed .top span{font:11px var(--num);color:var(--ink-2);white-space:nowrap}
-.feed .what{color:var(--ink-2)}
-.feed button{all:unset;cursor:pointer}
-.unitbox dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:13px;margin:0}
-.unitbox dt{color:var(--ink-2)}
-.unitbox dd{margin:0}
-
-/* general instruction drawer */
-dialog{border:1px solid var(--edge);border-radius:12px;background:var(--panel);color:var(--ink);padding:18px;width:min(560px,calc(100vw - 32px))}
-dialog::backdrop{background:rgba(0,0,0,.35)}
-dialog h2{margin:0 0 4px;font:650 17px var(--ui)}
-dialog p{margin:0 0 10px;font-size:13px;color:var(--ink-2)}
-dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-items:center}
-
-@media (max-width:1180px){.app{grid-template-columns:300px minmax(0,1fr)}.side{display:none}.app.info .side{display:flex;position:fixed;inset:60px 12px 12px auto;width:min(360px,calc(100vw - 24px));z-index:5;box-shadow:0 10px 40px rgba(0,0,0,.25)}}
-@media (min-width:1181px){.info-toggle{display:none}}
-@media (max-width:760px){
-  .bar .unit,.chips{display:none}
-  .app{grid-template-columns:1fr;padding:8px}
-  .app .list{display:flex}.app .conv{display:none}
-  .app.open .list{display:none}.app.open .conv{display:flex}
-  .mobile-back{display:inline-flex}
-  .app.info .side{inset:56px 8px 8px 8px;width:auto}
-  .msg{max-width:88%}
-}
-</style>
+<meta name="color-scheme" content="dark">
+<title>Leads</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23050506'/%3E%3Cpath d='M3 10h2v3H3zM7 7h2v6H7zM11 3h2v10h-2z' fill='%23ff8f66'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
 </head>
-<body>
-<header class="bar">
-  <h1 id="brandName">Leads</h1>
-  <span class="unit" id="unitName">—</span>
-  <div class="chips" id="chips"></div>
-  <div class="right">
-    <span class="lamp" id="botLamp" data-on="1"><i></i><span id="botLabel">Admin aktif</span></span>
-    <button class="btn" id="botToggle" type="button">Matikan</button>
-    <button class="btn" id="openGen" type="button">Arahan umum</button>
-  </div>
+<body data-view="chat">
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-chat" viewBox="0 0 20 20"><path d="M3 4h14v10H9l-4 3v-3H3z"/></symbol>
+  <symbol id="i-booking" viewBox="0 0 20 20"><path d="M3 5h14v12H3zM3 9h14M7 3v4M13 3v4"/></symbol>
+  <symbol id="i-angka" viewBox="0 0 20 20"><path d="M4 17v-5M10 17V8M16 17V3"/></symbol>
+  <symbol id="i-admin" viewBox="0 0 20 20"><path d="M3 6h7M14 6h3M3 14h3M10 14h7M12 4v4M8 12v4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 20 20"><path d="M9 3a6 6 0 1 0 0 12A6 6 0 0 0 9 3zM13.5 13.5 17 17"/></symbol>
+  <symbol id="i-back" viewBox="0 0 20 20"><path d="M12 4 6 10l6 6"/></symbol>
+  <symbol id="i-next" viewBox="0 0 20 20"><path d="m8 4 6 6-6 6"/></symbol>
+  <symbol id="i-send" viewBox="0 0 20 20"><path d="M10 16V4M5 9l5-5 5 5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM12 4v12"/></symbol>
+  <symbol id="i-close" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></symbol>
+  <symbol id="i-down" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5"/></symbol>
+</svg>
+
+<header class="top">
+  <h1 id="brand">Leads</h1>
+  <nav class="tabs" aria-label="Halaman">
+    <a href="#chat" data-view="chat"><svg><use href="#i-chat"/></svg>Chat<b id="waiting" hidden></b></a>
+    <a href="#booking" data-view="booking"><svg><use href="#i-booking"/></svg>Booking</a>
+    <a href="#angka" data-view="angka"><svg><use href="#i-angka"/></svg>Angka</a>
+    <a href="#admin" data-view="admin"><svg><use href="#i-admin"/></svg>Admin</a>
+  </nav>
+  <a class="lamp" id="lamp" href="#admin" hidden></a>
 </header>
+<p class="offline" id="offline" role="status" hidden>Nggak nyambung ke server, lagi dicoba lagi.</p>
 
-<main class="app" id="app">
-  <section class="pane list" aria-label="Daftar chat">
-    <div class="pane-head">
-      <h2>Chat calon</h2>
-      <div class="seg" id="filter" role="group" aria-label="Saring tahap">
-        <button type="button" data-f="all" aria-pressed="true">Semua</button><button type="button" data-f="cold" aria-pressed="false">Cold</button><button type="button" data-f="warm" aria-pressed="false">Warm</button><button type="button" data-f="hot" aria-pressed="false">Hot</button><button type="button" data-f="done" aria-pressed="false">Selesai</button>
+<main>
+  <div class="view chat" id="v-chat">
+    <section class="sheet list" aria-label="Daftar chat">
+      <div class="find">
+        <svg><use href="#i-search"/></svg>
+        <input type="search" id="q" placeholder="Cari nama, nomor, isi chat" aria-label="Cari chat" autocomplete="off" spellcheck="false">
+        <kbd>/</kbd>
       </div>
-      <input type="search" id="q" placeholder="Cari nama, nomor, isi chat…" aria-label="Cari">
-    </div>
-    <div class="scroll" id="list"></div>
-  </section>
+      <div class="scroller"><div class="seg quiet" id="filter" role="group" aria-label="Saring chat">
+        <button type="button" data-v="all">Semua</button><button type="button" data-v="waiting">Nunggu</button><button type="button" data-v="hot">Hot</button><button type="button" data-v="warm">Warm</button><button type="button" data-v="cold">Cold</button><button type="button" data-v="closed">Selesai</button>
+      </div></div>
+      <ol class="rows" id="rows"><li class="ghost"></li><li class="ghost"></li><li class="ghost"></li><li class="ghost"></li></ol>
+    </section>
 
-  <section class="pane conv" aria-label="Percakapan">
-    <div class="chat-head" id="chatHead" hidden>
-      <button class="btn icon mobile-back" id="back" type="button" aria-label="Kembali ke daftar">←</button>
-      <span class="av sm" id="hAv"></span>
-      <div class="who"><b id="hName">—</b><small id="hSub"></small></div>
-      <div class="ctl">
-        <span class="seg" id="hStatus" role="group" aria-label="Siapa yang membalas"><button type="button" data-v="active">Admin</button><button type="button" data-v="paused">Saya</button><button type="button" data-v="won">Deal</button><button type="button" data-v="lost">Batal</button><button type="button" data-v="blocked">Blokir</button></span>
-        <button class="btn icon info-toggle" id="infoBtn" type="button" aria-label="Detail lead">ⓘ</button>
+    <section class="sheet talk" aria-label="Percakapan">
+      <div class="blank" id="noTalk"><h2>Pilih chat</h2><p>Admin jawab sendiri, nilai seberapa serius calonnya, terus kabarin kamu kalau ada yang siap deal.</p></div>
+      <div class="talk-in" id="talk" hidden>
+        <div class="talk-head">
+          <button class="icon back" id="back" type="button" aria-label="Kembali ke daftar"><svg><use href="#i-back"/></svg></button>
+          <div class="name"><h2 id="name"></h2><p id="sub"></p></div>
+          <div class="seg" id="who" role="group" aria-label="Siapa yang balas"><button type="button" data-v="active">Admin</button><button type="button" data-v="paused">Saya</button></div>
+          <button class="btn" id="mark" type="button" aria-haspopup="menu" aria-expanded="false">Tandai<svg><use href="#i-down"/></svg></button>
+          <button class="btn" id="reopen" type="button" hidden>Buka lagi</button>
+          <button class="icon info" id="info" type="button" aria-label="Detail calon"><svg><use href="#i-info"/></svg></button>
+        </div>
+        <div class="msgs" id="msgs" role="log" aria-label="Isi chat" tabindex="0"></div>
+        <form class="compose" id="compose">
+          <textarea id="msg" rows="1" maxlength="3000" placeholder="Balas sebagai pemilik" aria-label="Pesan"></textarea>
+          <button class="send" id="send" type="submit" aria-label="Kirim"><svg><use href="#i-send"/></svg></button>
+          <label class="take" id="takeRow"><input type="checkbox" class="switch" id="take" checked>Ambil alih, admin berhenti balas di chat ini</label>
+          <p class="sent" id="sendNote" role="status"></p>
+        </form>
       </div>
-    </div>
-    <div class="scroll msgs" id="msgs" aria-live="polite">
-      <div class="welcome" id="welcome"><h2>Pilih chat di kiri</h2>Semua yang chat nomor bot muncul di sini. Admin otomatis menjawab pertanyaan, mengoper urusan bayar ke kamu, menilai Cold / Warm / Hot, dan mengirim rekap ke HP kamu.</div>
-    </div>
-    <div class="compose" id="compose" hidden>
-      <div class="row">
-        <textarea id="msg" rows="1" placeholder="Balas sebagai pemilik…" aria-label="Pesan"></textarea>
-        <button class="send" id="send" type="button" aria-label="Kirim"><svg viewBox="0 0 24 24"><path d="M3.4 20.4 21 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z"/></svg></button>
-      </div>
-      <div class="opt"><label><input type="checkbox" id="take" checked> sekalian ambil alih (admin berhenti membalas chat ini)</label><span id="sendNote">terkirim dari nomor bot</span></div>
-    </div>
-  </section>
+    </section>
 
-  <aside class="pane side" aria-label="Detail">
-    <div class="scroll" id="side"></div>
-  </aside>
+    <aside class="sheet side" id="side" aria-label="Detail calon" hidden>
+      <button class="icon close" id="sideClose" type="button" aria-label="Tutup detail"><svg><use href="#i-close"/></svg></button>
+      <div class="field"><span class="label" id="stageLabel">Tahap</span>
+        <div class="seg wide" id="stage" role="group" aria-labelledby="stageLabel"><button type="button" data-v="cold">Cold</button><button type="button" data-v="warm">Warm</button><button type="button" data-v="hot">Hot</button></div></div>
+      <div id="facts"></div>
+      <form id="noteForm">
+        <div class="field"><label for="instr">Arahan buat admin di chat ini</label>
+          <textarea id="instr" rows="3" maxlength="1000" placeholder="Contoh: konfirmasi survei Sabtu jam 10"></textarea></div>
+        <div class="field"><label for="note">Catatan, cuma kamu yang lihat</label>
+          <textarea id="note" rows="2" maxlength="2000"></textarea></div>
+        <button class="btn solid" id="noteSave" type="submit" hidden>Simpan</button>
+      </form>
+      <button class="btn" id="toBooking" type="button">Catat booking dari chat ini</button>
+    </aside>
+  </div>
+
+  <div class="view booking" id="v-booking" hidden>
+    <section class="sheet cal" aria-label="Kalender">
+      <div class="bar"><h2 id="span"></h2>
+        <span class="keys"><span class="k own">Kamu catat</span><span class="k synced">Dari kalender lain</span></span>
+        <button class="icon" id="calBack" type="button" aria-label="Bulan sebelumnya"><svg><use href="#i-back"/></svg></button>
+        <button class="icon" id="calNext" type="button" aria-label="Bulan berikutnya"><svg><use href="#i-next"/></svg></button></div>
+      <div class="months" id="months"></div>
+    </section>
+    <section class="sheet entry" aria-label="Catat booking">
+      <form id="bookForm">
+        <h2>Catat booking</h2>
+        <p class="for" id="bookFor" hidden></p>
+        <div class="pair">
+          <div class="field"><label for="bStart">Check-in</label><input type="date" id="bStart" required></div>
+          <div class="field"><label for="bEnd">Check-out</label><input type="date" id="bEnd" required></div></div>
+        <div class="field"><label for="bSource">Dari mana</label>
+          <select id="bSource"><option>chat WA</option><option>Airbnb</option><option>Booking.com</option><option>Mamikos</option><option>lain</option></select></div>
+        <div class="field"><label for="bNote">Catatan</label><input type="text" id="bNote" maxlength="300" placeholder="Boleh kosong"></div>
+        <p class="error" id="bookError" role="alert" hidden></p>
+        <button class="btn solid" id="bookSave" type="submit">Catat</button>
+      </form>
+    </section>
+    <section class="sheet stays" aria-label="Booking mendatang"><h2>Mendatang</h2><ol id="stays"></ol></section>
+    <section class="sheet feeds" aria-label="Kalender yang disambung"><h2>Kalender</h2><div id="feeds"></div></section>
+  </div>
+
+  <div class="view angka" id="v-angka" hidden>
+    <div class="bar">
+      <div class="seg" id="period" role="group" aria-label="Rentang waktu"><button type="button" data-v="7">7 hari</button><button type="button" data-v="30">30 hari</button><button type="button" data-v="90">90 hari</button></div>
+      <a class="btn" id="csv" download>Unduh CSV</a></div>
+    <section class="sheet funnel"><h2>Dari chat sampai jadi</h2><ol id="funnel"></ol></section>
+    <section class="sheet speed"><h2>Cepat dan biaya</h2><dl id="numbers"></dl></section>
+    <section class="sheet daily"><h2>Chat baru per hari</h2><div class="cols" id="cols"></div>
+      <details><summary>Lihat tabelnya</summary><table id="colTable"><thead><tr><th>Tanggal</th><th>Chat baru</th></tr></thead><tbody></tbody></table></details></section>
+    <section class="sheet nights"><h2>Malam terisi</h2><ol id="nights"></ol></section>
+  </div>
+
+  <div class="view admin" id="v-admin" hidden>
+    <section class="sheet power">
+      <div><h2 id="powerTitle"></h2><p id="powerText"></p></div>
+      <button class="btn" id="power" type="button"></button>
+    </section>
+    <section class="sheet"><form id="genForm"><h2><label for="gen">Arahan umum</label></h2>
+      <p>Dibaca admin sebelum balas siapa pun. Misalnya: survei cuma Sabtu Minggu jam 10 sampai 16.</p>
+      <textarea id="gen" rows="5" maxlength="1500"></textarea>
+      <button class="btn solid" id="genSave" type="submit" hidden>Simpan</button></form></section>
+    <section class="sheet"><h2>Yang ditawarkan</h2><dl class="facts" id="unit"></dl></section>
+    <section class="sheet log"><h2>Aktivitas</h2><ol id="log"></ol></section>
+  </div>
 </main>
 
-<dialog id="genDlg">
-  <h2>Arahan umum untuk admin</h2>
-  <p>Berlaku untuk semua chat dan dibaca di pesan berikutnya. Misalnya: unit sudah dibooking untuk Desember, tawarkan Januari; survei hanya Sabtu–Minggu jam 10–16.</p>
-  <textarea id="genInstr" rows="5"></textarea>
-  <div class="act"><span class="saved" id="genSaved"></span><button class="btn" type="button" id="genCancel">Tutup</button><button class="btn go" type="button" id="genSave">Simpan</button></div>
-</dialog>
-
-<script>
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const STAGE = { cold: ['Cold', 'var(--cold)'], warm: ['Warm', 'var(--warm)'], hot: ['Hot', 'var(--hot)'] };
-const STATUS = { active: 'admin yang balas', paused: 'kamu yang balas', won: 'deal', lost: 'batal', blocked: 'diblokir, tidak dibalas' };
-const DONE = ['won', 'lost', 'blocked'];
-let DATA = null, SEL = null, FILTER = 'all', DETAIL = null;
-try { SEL = new URLSearchParams(location.hash.slice(1)).get('lead'); FILTER = localStorage.getItem('waFilter') || 'all'; } catch (e) {}
-
-const day = t => new Date(t * 1000).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' });
-const hm = t => new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-const when = t => { if (!t) return ''; const d = new Date(t * 1000); return d.toDateString() === new Date().toDateString() ? hm(t) : day(t); };
-const who = l => l.name || (l.phone ? '+' + l.phone : 'Tanpa nama');
-const initials = l => (l.name ? l.name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('') : (l.phone || '?').slice(-2)).toUpperCase();
-const stageColor = l => l.status === 'blocked' ? 'var(--bad)' : DONE.includes(l.status) ? (l.status === 'won' ? 'var(--ok)' : 'var(--ink-2)') : (STAGE[l.stage] || STAGE.cold)[1];
-const group = l => DONE.includes(l.status) ? 'done' : l.stage;
-
-async function api(path, body) {
-  const r = body ? await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WA-Admin': '1' }, body: JSON.stringify(body) })
-                 : await fetch(path, { cache: 'no-store' });
-  if (r.status === 401) location.reload();            // the login cookie is gone: show the form again
-  if (!r.ok) throw new Error(r.status);
-  return r.json();
-}
-
-let REV = null, LISTSIG = '', CHATSIG = '';
-async function load() {
-  DATA = await api('/api/leads');
-  REV = DATA.rev;
-  const s = DATA.settings, L = DATA.leads;
-  $('unitName').textContent = DATA.unit.name;
-  $('brandName').textContent = DATA.unit.brand || 'Leads'; document.title = (DATA.unit.brand || 'WhatsApp') + ' · Leads';
-  const cnt = g => L.filter(l => group(l) === g).length;
-  $('chips').innerHTML = [[L.filter(l => l.waiting && l.status !== 'lost').length, 'nunggu balasan'], [cnt('hot'), 'hot'], [L.filter(l => l.status === 'won').length, 'deal'], ['Rp' + DATA.cost_idr, 'biaya AI']]
-    .map(([v, k]) => `<span class="chip"><b>${esc(v)}</b> ${k}</span>`).join('');
-  $('botLamp').dataset.on = s.bot_on ? '1' : '0';
-  $('botLabel').textContent = s.bot_on ? 'Admin aktif' : 'Admin mati';
-  $('botToggle').textContent = s.bot_on ? 'Matikan' : 'Nyalakan';
-  if (!$('genDlg').open) $('genInstr').value = s.instruction || '';
-  document.querySelectorAll('#filter button').forEach(b => {
-    const f = b.dataset.f, n = f === 'all' ? L.length : cnt(f);
-    b.setAttribute('aria-pressed', f === FILTER); b.innerHTML = `${b.textContent.replace(/\s*\d+$/, '')}<span class="c">${n}</span>`;
-  });
-  renderList();
-  if (SEL && !L.some(l => l.jid === SEL)) SEL = null;
-  if (SEL) await openLead(SEL, false); else { showEmpty(); renderSide(); }
-}
-
-function renderList() {
-  const q = $('q').value.trim().toLowerCase();
-  const L = DATA.leads.filter(l => (FILTER === 'all' || group(l) === FILTER) &&
-    (!q || [l.name, l.phone, l.last_text, l.summary].some(x => (x || '').toLowerCase().includes(q))));
-  // rebuilding 50 rows every refresh made the phone stutter: skip it when nothing in the list changed
-  const sig = SEL + '|' + L.map(l => [l.jid, l.name, l.stage, l.status, l.last_in_ts, l.last_text, l.waiting].join('~')).join('|');
-  if (sig === LISTSIG) return;
-  LISTSIG = sig;
-  $('list').innerHTML =L.length ? L.map(l => {
-    const tag = l.status === 'blocked' ? '<span class="pill" style="background:var(--bad)">blokir</span>'
-      : DONE.includes(l.status) ? `<span class="pill out">${l.status === 'won' ? 'deal' : 'batal'}</span>`
-      : `<span class="pill" style="background:${stageColor(l)}">${STAGE[l.stage][0]}</span>`;
-    const lastBy = { admin: 'Admin: ', owner: 'Kamu: ', 'follow-up': 'Follow-up: ' }[l.last_role] || '';
-    return `<button class="item" type="button" data-jid="${esc(l.jid)}" ${l.jid === SEL ? 'aria-current="true"' : ''}>
-      <span class="av" style="background:${stageColor(l)}">${esc(initials(l))}${l.waiting && l.status !== 'lost' ? '<i title="nunggu balasan"></i>' : ''}</span>
-      <span class="nm">${esc(who(l))}</span><span class="tm">${when(l.last_in_ts || l.first_ts)}</span>
-      <span class="last">${esc(lastBy + (l.last_text || ''))}</span><span class="tags">${l.status === 'paused' ? '<span class="pill out">kamu</span>' : ''}${tag}</span></button>`;
-  }).join('') : `<div class="empty">${DATA.leads.length ? 'Tidak ada yang cocok.' : 'Belum ada yang chat. Begitu calon chat ke ' + esc(DATA.unit.bot) + ', muncul di sini.'}</div>`;
-  document.querySelectorAll('.item').forEach(b => b.addEventListener('click', () => openLead(b.dataset.jid, true)));
-}
-
-function showEmpty() {
-  $('chatHead').hidden = $('compose').hidden = true;
-  $('msgs').innerHTML = `<div class="welcome"><h2>Pilih chat di kiri</h2>Semua yang chat nomor bot ${esc(DATA.unit.bot)} muncul di sini. Admin otomatis menjawab pertanyaan, mengoper urusan bayar ke kamu, menilai Cold / Warm / Hot, dan mengirim rekap ke HP kamu.</div>`;
-  $('app').classList.remove('open');
-}
-
-async function openLead(jid, user) {
-  const changed = jid !== SEL;
-  SEL = jid; history.replaceState(null, '', '#lead=' + encodeURIComponent(jid));
-  document.querySelectorAll('.item').forEach(b => b.toggleAttribute('aria-current', b.dataset.jid === jid));
-  const l = DATA.leads.find(x => x.jid === jid); if (!l) return;
-  DETAIL = await api('/api/leads/lead?jid=' + encodeURIComponent(jid));
-  if (user) $('app').classList.add('open');
-  $('chatHead').hidden = $('compose').hidden = false;
-  $('hAv').textContent = initials(l); $('hAv').style.background = stageColor(l);
-  $('hName').textContent = who(l);
-  $('hSub').innerHTML = `${l.phone ? `<a href="https://wa.me/${esc(l.phone)}" target="_blank" rel="noopener" class="n">+${esc(l.phone)}</a> · ` : ''}${esc(STATUS[l.status] || '')}`;
-  document.querySelectorAll('#hStatus button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === l.status));
-  const box = $('msgs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  const sig = jid + '|' + DETAIL.msgs.length + '|' + (DETAIL.msgs.at(-1)?.ts || 0) + '|' + DETAIL.trail.length + '|' + l.name;
-  if (changed || sig !== CHATSIG) {          // the 4-second refresh leaves an unchanged chat (and its scroll) alone
-    CHATSIG = sig;
-    const label = { prospect: who(l), admin: 'Admin otomatis', owner: 'Kamu', 'follow-up': 'Follow-up otomatis', ignored: who(l) + ' · diabaikan, tidak dibalas' };
-    let lastDay = '', html = '';
-    // the chat with the system events (stage changes, take-overs, recaps) woven in at their time
-    const events = [...DETAIL.msgs.map(m => ({ ...m, k: 'm' })), ...DETAIL.trail.filter(t => t.who !== 'Pemilik' || !/^kirim pesan/.test(t.what)).map(t => ({ ...t, k: 't' }))]
-      .sort((a, b) => a.ts - b.ts);
-    for (const e of events) {
-      const d = day(e.ts); if (d !== lastDay) { html += `<span class="day">${d}</span>`; lastDay = d; }
-      if (e.k !== 'm') { html += `<div class="note-line">${hm(e.ts)} · ${esc(e.who)} · ${esc(e.what)}</div>`; continue; }
-      // an admin reply is stored as one text but reaches WhatsApp as one bubble per paragraph: show it that way
-      const parts = e.role === 'admin' ? e.text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean) : [e.text];
-      parts.forEach((p, i) => {
-        html += `<div class="msg ${esc(e.role)}${i ? ' cont' : ''}">${i ? '' : `<div class="meta"><b>${esc(label[e.role] || e.role)}</b><span>${hm(e.ts)}</span></div>`}${esc(p)}</div>`;
-      });
-    }
-    box.innerHTML = html || '<div class="welcome">Belum ada pesan.</div>';
-    if (changed || atEnd) box.scrollTop = box.scrollHeight;
-  }
-  renderSide(l, changed);
-}
-
-function renderSide(l, fresh) {
-  const side = $('side');
-  // the 10-second refresh must not wipe what someone is typing into the side panel (dates, notes)
-  if (!fresh && side.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
-  if (!l) {          // no chat open: the unit and everything that happened lately
-    const u = DATA.unit;
-    side.innerHTML = `<div class="sec unitbox"><h3>Unit</h3><dl><dt>Unit</dt><dd>${esc(u.name)}</dd><dt>Lokasi</dt><dd>${esc(u.where)}</dd><dt>Harga</dt><dd>${esc(u.price)}</dd><dt>Nomor bot</dt><dd class="n">${esc(u.bot)}</dd><dt>Listing</dt><dd><a href="${esc(u.listing)}" target="_blank" rel="noopener">Mamikos</a></dd></dl></div>` + bookingsHtml() + activity();
-    bindBookings(); bindActivity(); return;
-  }
-  const keep = id => (!fresh && document.activeElement === $(id)) ? $(id).value : null;
-  const ki = keep('lInstr'), kn = keep('lNote');
-  const i = l.info || {}, rows = [['Kebutuhan', i.needs], ['Durasi', i.duration], ['Masuk', i.move_in], ['Orang', i.people], ['Survei', i.survey], ['Harga/nego', i.price_talk], ['Langkah', i.next_step]].filter(r => r[1]);
-  side.innerHTML = `<div class="sec"><h3>Lead${l.stage_lock ? ' · tahap dikunci manual' : ''}</h3>
-      <div class="seg" id="lStage" role="group" aria-label="Tahap" style="margin:0 0 10px">${['cold', 'warm', 'hot'].map(s => `<button type="button" data-v="${s}" aria-pressed="${l.stage === s}">${STAGE[s][0]}</button>`).join('')}</div>
-      <p class="sum">${esc(l.summary || 'Belum dinilai: AI menilai setelah admin membalas.')}</p>
-      <dl class="facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}<dt>Chat pertama</dt><dd>${day(l.first_ts)} ${hm(l.first_ts)}</dd>${l.reported ? `<dt>Rekap</dt><dd>${esc(l.reported.toUpperCase())} terkirim</dd>` : ''}${l.followup_ts ? `<dt>Follow-up</dt><dd>${day(l.followup_ts)} ${hm(l.followup_ts)}</dd>` : ''}${l.strikes ? `<dt>Peringatan</dt><dd style="color:var(--bad)">${l.strikes}× · ${esc(l.flag_reason || '')}${l.status === 'blocked' ? (l.blocked_until ? ` · diblokir sampai ${day(l.blocked_until)} ${hm(l.blocked_until)}` : ' · diblokir manual') : ''}</dd>` : ''}</dl></div>
-    <div class="sec"><h3>Arahan untuk admin</h3>
-      <label class="lbl" for="lInstr">Khusus chat ini, dibaca di pesan berikutnya</label>
-      <textarea id="lInstr" rows="3" placeholder="Contoh: konfirmasi survei Sabtu jam 10, minta nama lengkapnya."></textarea>
-      <label class="lbl" for="lNote">Catatan saya (tidak dilihat admin)</label>
-      <textarea id="lNote" rows="2"></textarea>
-      <div style="margin-top:8px"><button class="btn go" type="button" id="lSave">Simpan</button><span class="saved" id="lSaved"></span></div></div>` + bookingsHtml(l) + activity(l.jid);
-  $('lInstr').value = ki ?? (l.instruction || ''); $('lNote').value = kn ?? (l.note || '');
-  document.querySelectorAll('#lStage button').forEach(b => b.addEventListener('click', () => patch({ stage: b.dataset.v })));
-  $('lSave').addEventListener('click', async () => { await patch({ instruction: $('lInstr').value, note: $('lNote').value }); $('lSaved').textContent = 'Tersimpan'; });
-  bindBookings(l); bindActivity();
-}
-
-// booked stays: what the admin tells prospects is taken (dates only); Airbnb and other channels go in here too
-const dmy = d => d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : '';
-function bookingsHtml(l) {
-  const B = DATA.bookings || [], today = DATA.today;
-  return `<div class="sec"><h3>Booking${l ? ' · catat dari chat ini' : ''}</h3>
-    <ul class="feed">${B.length ? B.map(b => `<li style="grid-template-columns:1fr auto"><div><b class="n">${dmy(b.start)} → ${dmy(b.end)}</b>
-      <div class="what">${esc(b.source)}${b.name ? ' · ' + esc(b.name) : ''}${b.note ? ' · ' + esc(b.note) : ''}${b.end < today ? ' · selesai' : ''}</div></div>
-      <button class="btn icon" type="button" data-del="${b.id}" aria-label="Hapus booking">✕</button></li>`).join('')
-      : '<li class="what" style="display:block">Belum ada. Catat juga yang dari Airbnb supaya admin nggak nawarin tanggal yang udah kepesen.</li>'}</ul>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px">
-      <label class="lbl" style="margin:0">Check-in<input type="date" id="bS" class="n" style="width:100%"></label>
-      <label class="lbl" style="margin:0">Check-out<input type="date" id="bE" class="n" style="width:100%"></label>
-      <select id="bSrc" style="grid-column:1/-1"><option value="${l ? 'chat WA' : 'Airbnb'}">${l ? 'Dari chat ini' : 'Airbnb'}</option><option>Airbnb</option><option>Mamikos</option><option>chat WA</option><option>lain</option></select>
-      <input type="text" id="bNote" placeholder="Catatan (opsional)" style="grid-column:1/-1">
-    </div>
-    <div style="margin-top:8px"><button class="btn go" type="button" id="bAdd">Catat booking</button><span class="saved" id="bSaved"></span></div></div>`;
-}
-function bindBookings(l) {
-  document.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
-    if (!confirm('Hapus booking ini?')) return;
-    await api('/api/leads/booking', { action: 'delete', id: +b.dataset.del }); await load();
-  }));
-  $('bAdd')?.addEventListener('click', async () => {
-    const s = $('bS').value, e = $('bE').value;
-    if (!s || !e || e < s) { $('bSaved').textContent = 'Isi tanggal check-in dan check-out'; return; }
-    const r = await api('/api/leads/booking', { action: 'add', start: s, end: e, source: $('bSrc').value, note: $('bNote').value,
-      name: l ? who(l) : '', jid: l ? l.jid : null });
-    $('bSaved').textContent = r.clash && r.clash.length ? 'Tercatat, tapi bentrok dengan: ' + r.clash.join(', ') : 'Tercatat';
-    await load();
-  });
-}
-
-function activity(jid) {
-  const T = DATA.trail.filter(t => !jid || t.jid !== jid).slice(0, 25);
-  return `<div class="sec"><h3>Aktivitas terbaru${jid ? ' (chat lain)' : ''}</h3><ul class="feed">${T.length ? T.map(t => {
-    const l = DATA.leads.find(x => x.jid === t.jid);
-    return `<li><span class="dot" style="background:${l ? stageColor(l) : 'var(--ink-2)'}">${esc(l ? initials(l) : 'Σ')}</span>
-      <div class="top"><b>${l ? `<button type="button" data-jid="${esc(t.jid)}">${esc(who(l))}</button>` : 'Semua chat'}</b><span>${when(t.ts)}</span></div>
-      <div class="what">${esc(t.who)}: ${esc(t.what)}</div></li>`; }).join('') : '<li class="what" style="display:block">Belum ada aktivitas.</li>'}</ul></div>`;
-}
-function bindActivity() { document.querySelectorAll('.feed button[data-jid]').forEach(b => b.addEventListener('click', () => openLead(b.dataset.jid, true))); }
-
-async function patch(body) { await api('/api/leads/lead', { jid: SEL, ...body }); await load(); }
-document.querySelectorAll('#hStatus button').forEach(b => b.addEventListener('click', () => patch({ status: b.dataset.v })));
-document.querySelectorAll('#filter button').forEach(b => b.addEventListener('click', () => {
-  FILTER = b.dataset.f; try { localStorage.setItem('waFilter', FILTER); } catch (e) {}
-  document.querySelectorAll('#filter button').forEach(x => x.setAttribute('aria-pressed', x === b)); renderList();
-}));
-$('q').addEventListener('input', renderList);
-$('back').addEventListener('click', () => { $('app').classList.remove('open', 'info'); });
-$('infoBtn').addEventListener('click', () => $('app').classList.toggle('info'));
-const msg = $('msg');
-msg.addEventListener('input', () => { msg.style.height = 'auto'; msg.style.height = Math.min(140, msg.scrollHeight) + 'px'; });
-msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('send').click(); } });
-$('send').addEventListener('click', async () => {
-  const text = msg.value.trim(); if (!text || !SEL) return;
-  $('send').disabled = true; $('sendNote').textContent = 'Mengirim…';
-  try {
-    const r = await api('/api/leads/send', { jid: SEL, text });
-    if (r.ok) { msg.value = ''; msg.style.height = ''; $('sendNote').textContent = 'Terkirim dari nomor bot';
-      if ($('take').checked) await api('/api/leads/lead', { jid: SEL, status: 'paused' }); }
-    else $('sendNote').textContent = 'Gagal: ' + (r.error || 'bridge WhatsApp tidak menjawab');
-  } catch (e) { $('sendNote').textContent = 'Gagal: ' + e.message; }
-  $('send').disabled = false; await load();
-});
-$('openGen').addEventListener('click', () => { $('genSaved').textContent = ''; $('genDlg').showModal(); });
-$('genCancel').addEventListener('click', () => $('genDlg').close());
-$('genSave').addEventListener('click', async () => { await api('/api/leads/settings', { instruction: $('genInstr').value }); $('genSaved').textContent = 'Tersimpan'; await load(); });
-$('botToggle').addEventListener('click', async () => {
-  const on = $('botLamp').dataset.on !== '1';
-  if (!on && !confirm('Matikan admin otomatis? Chat calon tidak dibalas sampai dinyalakan lagi.')) return;
-  await api('/api/leads/settings', { bot_on: on }); await load();
-});
-try { const t = localStorage.getItem('sonarTheme'); if (t && t !== 'auto') document.documentElement.dataset.theme = t; } catch (e) {}
-load().catch(e => { $('list').innerHTML = `<div class="empty">Gagal memuat: ${esc(e.message)}</div>`; });
-// poll a few bytes; fetch and redraw only when something changed, and never while the tab is in the background
-async function poll() {
-  if (document.hidden || (document.activeElement === msg && msg.value)) return;
-  const r = await api('/api/leads/rev');
-  if (r.rev !== REV) await load();
-}
-setInterval(() => poll().catch(() => {}), 4000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) poll().catch(() => {}); });
-</script>
+<div class="menu" id="menu" role="menu" popover aria-label="Tandai chat">
+  <button type="button" role="menuitem" data-v="won">Jadi, deal</button>
+  <button type="button" role="menuitem" data-v="lost">Batal</button>
+  <button type="button" role="menuitem" data-v="blocked" class="danger">Blokir, nggak dibalas lagi</button>
+</div>
+<p class="toast" id="toast" role="status"></p>
+<div class="tip" id="tip" hidden></div>
+<script src="app.js"></script>
 </body>
 </html>
