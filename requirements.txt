@@ -1,0 +1,3 @@
+# Hermes brings the anthropic package in the version it needs. These two are what the kit adds.
+pyyaml>=6.0.3
+tzdata
