@@ -120,8 +120,9 @@ class Local(Base):
         self.assertEqual(self.request("GET", "/api/leads/bookings.ics", host="leads.example.test:8750")[0], 403)
 
     def test_open_host_needs_a_token(self):
-        with self.assertRaises(ValueError):
-            self.web.make_server("0.0.0.0", 0)
+        for token in ("", "short"):
+            with self.assertRaises(ValueError):
+                self.web.make_server("0.0.0.0", 0, token)
 
 
 class WithToken(Base):
@@ -157,6 +158,10 @@ class WithToken(Base):
     def test_login_form(self):
         self.assertIn("Tokennya salah", self.login("wrong")[2].decode())
         self.assertEqual(self.request("GET", "/app.css")[0], 200)                    # the form needs it before the login
+        self.assertNotIn("Secure", self.login(self.token)[1]["Set-Cookie"])
+        body = urlencode({"token": self.token}).encode()
+        headers = {"Origin": "null", "X-Forwarded-Proto": "https", "Content-Type": "application/x-www-form-urlencoded"}
+        self.assertIn("Secure", self.request("POST", "/login", body, headers)[1]["Set-Cookie"])
 
     def test_feed_takes_its_key_instead_of_the_token(self):
         auth = {"Authorization": "Bearer " + self.token}

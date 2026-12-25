@@ -32,6 +32,7 @@ POSTS = {"/api/leads/settings": leads_api.save_settings, "/api/leads/lead": lead
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 MAX_BODY = 20000
 COOKIE = "wa_admin"
+MIN_TOKEN = 16
 # The page's own files. They hold nothing private, and the login form needs the first two.
 FILES = {"/app.css": "text/css; charset=utf-8", "/geist.woff2": "font/woff2", "/app.js": "text/javascript; charset=utf-8"}
 HEADERS = {"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
@@ -233,7 +234,8 @@ class Handler(BaseHTTPRequestHandler):
             self._login_form(401, WRONG); return
         self.send_response(303)
         self.send_header("Location", "/")
-        self.send_header("Set-Cookie", f"{COOKIE}={_session(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000")
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""      # behind an https tunnel
+        self.send_header("Set-Cookie", f"{COOKIE}={_session(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000{secure}")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -241,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(host, port, token="", allow=()):
     if not token and not is_loopback(host):
         raise ValueError("WA_ADMIN_TOKEN must be set to listen on anything but loopback")
+    if token and len(token) < MIN_TOKEN:
+        raise ValueError(f"WA_ADMIN_TOKEN must have at least {MIN_TOKEN} characters")
     srv = ThreadingHTTPServer((host, port), Handler)
     page = urlsplit(str(leads_api.BIZ.get("page_url") or "")).hostname
     srv.token = token
