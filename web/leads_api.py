@@ -9,9 +9,12 @@ import os
 import sqlite3
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-HOME = Path(os.environ.get("WA_ADMIN_HOME") or Path.home() / "AppData/Local/hermes/profiles/admin")
+HERMES = Path(os.environ.get("HERMES_HOME") or Path.home() / ("AppData/Local/hermes" if os.name == "nt" else ".hermes"))
+HOME = Path(os.environ.get("WA_ADMIN_HOME") or HERMES / "profiles" / "admin")
 DB = HOME / "leads.db"
 
 
@@ -30,10 +33,26 @@ STATUSES = ("active", "paused", "won", "lost", "blocked")   # blocked = the abus
 UNIT = {**{"name": BIZ.get("brand", ""), "where": "", "price": "", "listing": ""}, **(BIZ.get("page") or {}),
         "bot": "+" + str(BIZ.get("bot_phone", "")), "brand": BIZ.get("brand", ""), "admin": BIZ.get("admin_name", "Admin")}
 WHO = "Pemilik"
+ZONE = ZoneInfo(BIZ.get("timezone") or "Asia/Jakarta")
+IDR_PER_USD = BIZ.get("idr_per_usd") or 16500
+
+
+def _date(ts):
+    """The business's calendar date at `ts`, as 'YYYY-MM-DD'."""
+    return f"{datetime.fromtimestamp(ts, ZONE):%Y-%m-%d}"
+
+
+class _Conn(sqlite3.Connection):
+    def __exit__(self, *exc):                  # sqlite3's own `with` commits but leaves the connection open
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
 
 
 def _db():
-    c = sqlite3.connect(DB, timeout=20)
+    c = sqlite3.connect(DB, timeout=20, factory=_Conn)
+    c.execute("PRAGMA journal_mode=WAL")       # the gateway, its threads and this page all write
     c.executescript("""
         CREATE TABLE IF NOT EXISTS leads(jid TEXT PRIMARY KEY, phone TEXT, name TEXT, first_ts REAL, last_in_ts REAL,
             last_out_ts REAL, stage TEXT DEFAULT 'cold', stage_ts REAL, reported TEXT DEFAULT '', followup_ts REAL,
@@ -86,7 +105,7 @@ def overview():
         trail = c.execute("SELECT t.ts, t.jid, t.who, t.what, l.name, l.phone FROM trail t LEFT JOIN leads l ON l.jid=t.jid "
                           "WHERE COALESCE(l.hidden,0)=0 ORDER BY t.ts DESC LIMIT 60").fetchall()
         bookings = c.execute("SELECT id, start, end, source, name, note, jid FROM bookings WHERE end>=? ORDER BY start",
-                             (time.strftime("%Y-%m-%d", time.localtime(time.time() - 30 * 86400)),)).fetchall()
+                             (_date(time.time() - 30 * 86400),)).fetchall()
     keys = ("jid", "phone", "name", "stage", "status", "first_ts", "last_in_ts", "last_out_ts", "reported", "followup_ts",
             "summary", "info", "note", "instruction", "cost_usd", "last_text", "last_role", "n_msgs", "stage_lock",
             "strikes", "blocked_until", "flag_reason")
@@ -102,7 +121,7 @@ def overview():
     return {"unit": UNIT, "settings": settings, "leads": leads, "now": time.time(), "rev": revision(),
             "bookings": [dict(zip(("id", "start", "end", "source", "name", "note", "jid"), b)) for b in bookings],
             "sent": {k: {"n": n, "ok": ok or 0} for k, n, ok in sent},
-            "cost_idr": round(sum(l["cost_usd"] or 0 for l in leads) * 16500),
+            "cost_idr": round(sum(l["cost_usd"] or 0 for l in leads) * IDR_PER_USD), "today": _date(time.time()),
             "trail": [{"ts": t, "jid": j, "who": w, "what": x, "name": n, "phone": p} for t, j, w, x, n, p in trail]}
 
 
@@ -171,10 +190,14 @@ def booking(body):
     import datetime as dt
     with _db() as c:
         if body.get("action") == "delete":
-            r = c.execute("SELECT start, end, source FROM bookings WHERE id=?", (int(body.get("id") or 0),)).fetchone()
+            try:
+                bid = int(body.get("id") or 0)
+            except (ValueError, TypeError, OverflowError):
+                return None
+            r = c.execute("SELECT start, end, source FROM bookings WHERE id=?", (bid,)).fetchone()
             if not r:
                 return None
-            c.execute("DELETE FROM bookings WHERE id=?", (int(body["id"]),))
+            c.execute("DELETE FROM bookings WHERE id=?", (bid,))
             c.execute("INSERT INTO trail VALUES (?,?,?,?)", (time.time(), "", "Pemilik", f"booking {r[0]} s/d {r[1]} ({r[2]}) dihapus"))
             return {"ok": True}
         try:

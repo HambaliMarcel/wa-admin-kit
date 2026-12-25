@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WhatsApp Leads</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..110,400..700&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
 /* A messaging console in a bench palette: chats on the left, the conversation in the middle,
    the lead and the admin's instructions on the right. Funnel: cold = slate, warm = amber, hot = the orange lamp. */
@@ -15,7 +12,7 @@
   --ink:#1c1e21; --ink-2:#55585d; --accent:#d4541b; --accent-ink:#9c3a0d;
   --bub-in:#f3f0ea; --bub-admin:#dfe9e3; --bub-admin-edge:#b7cfc1; --bub-owner:#d4541b; --bub-owner-ink:#fff;
   --cold:#5f7486; --warm:#b5841a; --hot:#d4541b; --ok:#2f8a55; --bad:#b8352f;
-  --ui:"Archivo",system-ui,sans-serif; --num:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  --ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --num:ui-monospace,Consolas,monospace;
   color-scheme:light;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
@@ -250,6 +247,7 @@ const group = l => DONE.includes(l.status) ? 'done' : l.stage;
 async function api(path, body) {
   const r = body ? await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WA-Admin': '1' }, body: JSON.stringify(body) })
                  : await fetch(path, { cache: 'no-store' });
+  if (r.status === 401) location.reload();            // the login cookie is gone: show the form again
   if (!r.ok) throw new Error(r.status);
   return r.json();
 }
@@ -371,7 +369,7 @@ function renderSide(l, fresh) {
 // booked stays: what the admin tells prospects is taken (dates only); Airbnb and other channels go in here too
 const dmy = d => d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : '';
 function bookingsHtml(l) {
-  const B = DATA.bookings || [], today = new Date().toISOString().slice(0, 10);
+  const B = DATA.bookings || [], today = DATA.today;
   return `<div class="sec"><h3>Booking${l ? ' · catat dari chat ini' : ''}</h3>
     <ul class="feed">${B.length ? B.map(b => `<li style="grid-template-columns:1fr auto"><div><b class="n">${dmy(b.start)} → ${dmy(b.end)}</b>
       <div class="what">${esc(b.source)}${b.name ? ' · ' + esc(b.name) : ''}${b.note ? ' · ' + esc(b.note) : ''}${b.end < today ? ' · selesai' : ''}</div></div>
