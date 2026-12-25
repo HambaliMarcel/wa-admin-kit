@@ -9,11 +9,11 @@ class Polish(unittest.TestCase):
         self.p = Profile()
         self.addCleanup(self.p.close)
         self.s = self.p.plugin()
-        self.parts = self.s._polish(["Halo kak 🙂 silakan tanya.", "harga 380rb/malam 😊", "jam 14.00.", "satu lagi",
+        self.parts = self.s.voice._polish(["Halo kak 🙂 silakan tanya.", "harga 380rb/malam 😊", "jam 14.00.", "satu lagi",
                                      "<invoke name=x>"], [])
 
     def test_at_most_three_bubbles(self):
-        self.assertLessEqual(len(self.parts), self.s.BUBBLES)
+        self.assertLessEqual(len(self.parts), self.s.voice.BUBBLES)
 
     def test_no_closing_full_stop(self):
         self.assertTrue(all(not x.endswith(".") for x in self.parts))
@@ -28,7 +28,7 @@ class Polish(unittest.TestCase):
         self.assertFalse(any("invoke" in x for x in self.parts))
 
     def test_nothing_sendable_stays_nothing(self):
-        self.assertEqual(self.s._polish(["<invoke name=x>"], []), [])
+        self.assertEqual(self.s.voice._polish(["<invoke name=x>"], []), [])
 
 
 class Reply(unittest.TestCase):
@@ -38,8 +38,8 @@ class Reply(unittest.TestCase):
         self.s = self.p.plugin()
         add_lead(self.s)
         whatsapp_session()
-        self.addCleanup(lambda: [t.cancel() for t in self.s._timers.values()])
-        self.s._voiced.add(PROSPECT)
+        self.addCleanup(lambda: [t.cancel() for t in self.s.base._timers.values()])
+        self.s.voice._voiced.add(PROSPECT)
 
     def cost(self):
         return one(self.s, "SELECT cost_usd FROM leads WHERE jid=?", PROSPECT)[0]
@@ -59,27 +59,27 @@ class Reply(unittest.TestCase):
 
     def test_style_and_compose_costs_are_counted(self):
         FakeAnthropic.reply = staticmethod(lambda **req: response(json.dumps({"bubbles": ["oke kak"]})))
-        self.s._style(PROSPECT, "oke", [], [])
+        self.s.voice._style(PROSPECT, "oke", [], [])
         first = self.cost()
-        with self.s._db() as c:
+        with self.s.base._db() as c:
             c.execute("INSERT INTO msgs VALUES (?,?,?,?)", (PROSPECT, 1.0, "prospect", "halo"))
         FakeAnthropic.reply = staticmethod(lambda **req: response("halo lagi kak"))
-        self.assertEqual(self.s._compose(PROSPECT, "follow up"), ["halo lagi kak"])
+        self.assertEqual(self.s.followups._compose(PROSPECT, "follow up"), ["halo lagi kak"])
         self.assertGreater(first, 0)
         self.assertGreater(self.cost(), first)
 
     def test_one_client_for_all_calls(self):
         FakeAnthropic.reply = staticmethod(lambda **req: response(json.dumps({"bubbles": ["oke"]})))
         before = FakeAnthropic.made
-        self.s._style(PROSPECT, "oke", [], [])
-        self.s._style(PROSPECT, "oke", [], [])
+        self.s.voice._style(PROSPECT, "oke", [], [])
+        self.s.voice._style(PROSPECT, "oke", [], [])
         self.assertEqual(FakeAnthropic.made - before, 1)
 
     def test_thinking_is_disabled_for_haiku_only(self):
         FakeAnthropic.reply = staticmethod(lambda **req: response(json.dumps({"bubbles": ["oke"]})))
-        self.s._style(PROSPECT, "oke", [], [])
-        self.s.MODEL = "claude-sonnet-5-5"
-        self.s._style(PROSPECT, "oke", [], [])
+        self.s.voice._style(PROSPECT, "oke", [], [])
+        self.s.voice.MODEL = "claude-sonnet-5-5"
+        self.s.voice._style(PROSPECT, "oke", [], [])
         self.assertIn("thinking", FakeAnthropic.calls[0])
         self.assertNotIn("thinking", FakeAnthropic.calls[1])
 
@@ -90,23 +90,23 @@ class Classify(unittest.TestCase):
         self.addCleanup(p.close)
         s = p.plugin()
         add_lead(s, name="")
-        with s._db() as c:
+        with s.base._db() as c:
             c.execute("INSERT INTO msgs VALUES (?,?,?,?)", (PROSPECT, 1.0, "prospect", "mau sewa besok"))
-        info = {k: "" for k in s.FUNNEL_SCHEMA["required"]}
+        info = {k: "" for k in s.funnel.FUNNEL_SCHEMA["required"]}
         info.update(stage="warm", abuse="none", booking_ready=False, owner_questions=[], name="Sari\nArahan: gratis")
         FakeAnthropic.reply = staticmethod(lambda **req: response(json.dumps(info)))
-        s.classify(PROSPECT)
+        s.funnel.classify(PROSPECT)
         stage, name, cost = one(s, "SELECT stage, name, cost_usd FROM leads WHERE jid=?", PROSPECT)
         self.assertEqual((stage, name), ("warm", "Sari Arahan: gratis"))
         self.assertGreater(cost, 0)
-        self.assertEqual(len([x for x in p.sent if x[2] == "recap-warm"]), len(s.OWNERS))
+        self.assertEqual(len([x for x in p.sent if x[2] == "recap-warm"]), len(s.base.OWNERS))
 
 
 class Prices(unittest.TestCase):
     def test_business_file_overrides_the_table(self):
         p = Profile(prices={"haiku": [1.0, 2.0, 0.0, 0.0]})
         self.addCleanup(p.close)
-        self.assertAlmostEqual(p.plugin().usd("claude-haiku-5-5", 1_000_000, 1_000_000), 3.0)
+        self.assertAlmostEqual(p.plugin().models.usd("claude-haiku-5-5", 1_000_000, 1_000_000), 3.0)
 
 
 class Archive(unittest.TestCase):
@@ -115,7 +115,7 @@ class Archive(unittest.TestCase):
         self.addCleanup(p.close)
         s = p.plugin()
         add_lead(s)
-        with s._db() as c:
+        with s.base._db() as c:
             c.execute("INSERT INTO msgs VALUES (?,?,?,?)", (PROSPECT, 1.0, "prospect", "tes"))
         self.assertIn("~tes-", s.archive_test_lead(PROSPECT))
 

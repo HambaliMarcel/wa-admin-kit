@@ -16,11 +16,11 @@ import json
 import logging
 import os
 import sqlite3
+import sys
 import time
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 ADMIN_PROFILE = os.environ.get("WA_ADMIN_PROFILE", "admin")      # profiles/<this> holds SOUL.md, business.yaml, leads.db
@@ -28,16 +28,22 @@ ADMIN_HOME = HERE.parents[1] / "profiles" / ADMIN_PROFILE              # <HERMES
 LEADS_DB = ADMIN_HOME / "leads.db"
 
 
-def _business():
-    try:
-        import yaml
-        return yaml.safe_load((ADMIN_HOME / "business.yaml").read_text(encoding="utf-8")) or {}
-    except Exception as e:
-        logging.getLogger("owner-guard").error("owner-guard: business.yaml unreadable, NO owner is recognised: %r", e)
-        return {}
+def _bizconfig():
+    """The admin plugin's reader of business.yaml, from the installed admin profile."""
+    spec = importlib.util.spec_from_file_location("wa_admin_bizconfig", ADMIN_HOME / "plugins/wa-admin/bizconfig.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-BIZ = _business()
+try:
+    bizconfig = _bizconfig()
+    BIZ, _errors, _ = bizconfig.load(ADMIN_HOME / "business.yaml")
+except Exception as e:
+    bizconfig, BIZ, _errors = None, {}, [repr(e)]
+if not BIZ.get("owners"):
+    logging.getLogger("owner-guard").error("owner-guard: NO owner is recognised, business.yaml is unusable: %s",
+                                           "; ".join(_errors))
 BOT = str(BIZ.get("bot_phone", ""))
 OWNERS = {str(o["phone"]): o.get("name") or str(o["phone"]) for o in BIZ.get("owners") or []}
 if BOT:
@@ -139,8 +145,12 @@ def _admin_plugin():
     """The admin's own plugin, loaded from its profile so admin mode logs the test chat as a lead."""
     global _admin
     if _admin is None:
-        spec = importlib.util.spec_from_file_location("wa_admin_for_owner_mode", ADMIN_HOME / "plugins/wa-admin/__init__.py")
+        name = "wa_admin_for_owner_mode"                 # a package: it must be in sys.modules to import its parts
+        spec = importlib.util.spec_from_file_location(name, ADMIN_HOME / "plugins/wa-admin/__init__.py")
         mod = importlib.util.module_from_spec(spec)
+        for old in [m for m in sys.modules if m == name or m.startswith(name + ".")]:
+            del sys.modules[old]
+        sys.modules[name] = mod
         spec.loader.exec_module(mod)
         _admin = mod
     return _admin
@@ -295,7 +305,7 @@ def _lead_brief():
     if not LEADS_DB.exists():
         return None
     try:
-        zone = ZoneInfo(BIZ.get("timezone") or "Asia/Jakarta")
+        zone = bizconfig.zone(BIZ.get("timezone"))
         with closing(sqlite3.connect(f"file:{LEADS_DB}?mode=ro", uri=True, timeout=5)) as c:
             rows = c.execute("SELECT name, phone, stage, COALESCE(status,'active'), last_in_ts, summary, "
                          "(SELECT role FROM msgs m WHERE m.jid=l.jid ORDER BY ts DESC LIMIT 1), COALESCE(note,'') FROM leads l "

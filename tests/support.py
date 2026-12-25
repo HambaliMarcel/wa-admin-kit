@@ -81,6 +81,9 @@ def source(jid=PROSPECT, name="Budi"):
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
+    for old in [m for m in sys.modules if m == name or m.startswith(name + ".")]:
+        del sys.modules[old]                    # the plugin is a package: its parts belong to one profile
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -109,9 +112,9 @@ class Profile:
 
     def plugin(self, name="wa_admin"):
         s = load(name, self.home / "plugins" / "wa-admin" / "__init__.py")
-        s.send = lambda to, text, kind: self.sent.append((to, text, kind)) or 1      # nothing leaves the machine
-        s._report = lambda msg: None
-        s._typing = lambda jid: None
+        s.base.send = lambda to, text, kind: self.sent.append((to, text, kind)) or 1      # nothing leaves the machine
+        s.guard._report = lambda msg: None
+        s.base._typing = lambda jid: None
         return s
 
     def guard(self):
@@ -133,10 +136,10 @@ class Profile:
 
 def add_lead(s, jid=PROSPECT, **cols):
     cols = {"jid": jid, "phone": jid.split("@")[0], "name": "Budi", "first_ts": 1.0, **cols}
-    with s._db() as c:
+    with s.base._db() as c:
         c.execute(f"INSERT INTO leads({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", tuple(cols.values()))
 
 
 def one(s, sql, *args):
-    with s._db() as c:
+    with s.base._db() as c:
         return c.execute(sql, args).fetchone()

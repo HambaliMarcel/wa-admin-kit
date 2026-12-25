@@ -14,20 +14,20 @@ import sys
 import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
+
+if __package__:
+    from . import bizconfig
+else:                                  # run as a script
+    import bizconfig
 
 ICS = "https://calendar.google.com/calendar/ical/id.indonesian%23holiday%40group.v.calendar.google.com/public/basic.ics"
 OUT = Path(__file__).with_name("peak.json")
 
 
 def today():
-    """Today's date in the business's time zone (`timezone` in business.yaml)."""
-    try:
-        import yaml
-        cfg = yaml.safe_load((Path(__file__).resolve().parents[2] / "business.yaml").read_text(encoding="utf-8")) or {}
-    except (ImportError, OSError):
-        cfg = {}
-    return datetime.now(ZoneInfo(cfg.get("timezone") or "Asia/Jakarta")).date()
+    """Today's date in the business's time zone."""
+    cfg = bizconfig.load(Path(__file__).resolve().parents[2] / "business.yaml")[0]
+    return datetime.now(bizconfig.zone(cfg.get("timezone"))).date()
 
 
 def fetch_holidays():

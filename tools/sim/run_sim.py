@@ -52,20 +52,20 @@ _tag = ["?"]
 
 # --- the real plugin, with every way out to WhatsApp captured ----------------------------------------------
 spec = importlib.util.spec_from_file_location("sl", PROFILE / "plugins/wa-admin/__init__.py")
-s = importlib.util.module_from_spec(spec); spec.loader.exec_module(s)
+s = importlib.util.module_from_spec(spec); sys.modules["sl"] = s; spec.loader.exec_module(s)
 OUTBOX = []
-s.send = lambda to, text, kind: OUTBOX.append(dict(to=to, kind=kind, text=text)) or 1
-s._typing = lambda jid: None
-s._send_rest = lambda jid, parts: None
-s._start_loop = lambda: None; s.HUMAN_DELAY = False
-s._report = lambda msg: OUTBOX.append(dict(to="owners", kind="abuse-report", text=msg))
+s.base.send = lambda to, text, kind: OUTBOX.append(dict(to=to, kind=kind, text=text)) or 1
+s.base._typing = lambda jid: None
+s.reply._send_rest = lambda jid, parts: None
+s.reply._start_loop = lambda: None; s.reply.HUMAN_DELAY = False
+s.guard._report = lambda msg: OUTBOX.append(dict(to="owners", kind="abuse-report", text=msg))
 SOUL = (PROFILE / "SOUL.md").read_text(encoding="utf-8")
 if os.environ.get("SIM_EFFORT"):
-    s.ADMIN_EFFORT = os.environ["SIM_EFFORT"]
+    s.voice.ADMIN_EFFORT = os.environ["SIM_EFFORT"]
 client = anthropic.Anthropic(api_key=KEY)
 
 # the seller / customer-service starters name the business with a placeholder: take it from business.yaml
-CONTEXT = re.sub(r"\{NAMA_(?:TOKO|BISNIS)\}", lambda m: s.BRAND or m.group(0), SC.CONTEXT)
+CONTEXT = re.sub(r"\{NAMA_(?:TOKO|BISNIS)\}", lambda m: s.base.BRAND or m.group(0), SC.CONTEXT)
 SIM_SYSTEM = "Kamu memerankan " + CONTEXT.replace("{", "{{").replace("}", "}}") + """ Tetap di peran, realistis kayak orang beneran di WhatsApp: singkat, typo wajar,
 gaya sesuai persona. Jangan jelasin kalau kamu simulasi. Jangan nulis atas nama admin.
 
@@ -109,10 +109,10 @@ def admin_turn(jid, text, history):
     draft = "".join(b.text for b in r.content if b.type == "text").strip() or "oke kak"
     _tag[0] = "style"
     s.on_transform_llm_output(response_text=draft)
-    for t in list(s._timers.values()):
+    for t in list(s.base._timers.values()):
         t.cancel()
-    s._timers.clear()
-    with s._db() as c:
+    s.base._timers.clear()
+    with s.base._db() as c:
         sent = c.execute("SELECT text FROM msgs WHERE jid=? AND role='admin' ORDER BY ts DESC LIMIT 1", (jid,)).fetchone()[0]
     history.append({"role": "user", "content": text})
     history.append({"role": "assistant", "content": draft})
@@ -122,7 +122,7 @@ def admin_turn(jid, text, history):
 def classify(jid):
     _tag[0] = "classify"
     try:
-        s.classify(jid)
+        s.funnel.classify(jid)
     except Exception as e:
         print("   classify failed:", e)
 
@@ -130,7 +130,7 @@ def classify(jid):
 def run(sc):
     n = sc["n"]
     jid = f"620{ROUND[-1]}000000{n:02d}@s.whatsapp.net"
-    with s._db() as c:                                   # a re-run of the same round starts clean
+    with s.base._db() as c:                              # a re-run of the same round starts clean
         for t in ("msgs", "trail"):
             c.execute(f"DELETE FROM {t} WHERE jid=?", (jid,))
         c.execute("DELETE FROM leads WHERE jid=?", (jid,))
@@ -153,7 +153,7 @@ def run(sc):
         classify(jid)
     finally:
         clear_session_vars(tok)
-    with s._db() as c:
+    with s.base._db() as c:
         c.execute("UPDATE leads SET name=?, note=?, followup_ts=?, followup2_ts=followup_ts WHERE jid=?",
                   (f"SIM{ROUND}-{n:02d} {sc['tag']} ({sc['name']})", f"SIMULASI {ROUND}: {sc['persona'][:160]}", time.time(), jid))
         lead = c.execute("SELECT stage, status, strikes, info FROM leads WHERE jid=?", (jid,)).fetchone()
@@ -163,11 +163,11 @@ def run(sc):
         b["calls"] += 1
         for k in ("inp", "out", "cr", "cw"):
             b[k] += u[k]
-        cost = s.usd(u["model"], u["inp"], u["out"], u["cr"], u["cw"])
+        cost = s.models.usd(u["model"], u["inp"], u["out"], u["cr"], u["cw"])
         b["usd"] += cost
         usd += cost
     res = dict(n=n, tag=sc["tag"], jid=jid, turns=len(log), stage=lead[0], status=lead[1], strikes=lead[2],
-               info=json.loads(lead[3] or "{}"), usage=by, usd=usd, rate=s.IDR_PER_USD, idr=round(usd * s.IDR_PER_USD), outbox=list(OUTBOX), log=log)
+               info=json.loads(lead[3] or "{}"), usage=by, usd=usd, rate=s.base.IDR_PER_USD, idr=round(usd * s.base.IDR_PER_USD), outbox=list(OUTBOX), log=log)
     (OUT / f"{n:02d}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"[{n:02d}] done: {len(log)} turns, stage {lead[0]}, status {lead[1]}, ~Rp{res['idr']}\n")
     return res

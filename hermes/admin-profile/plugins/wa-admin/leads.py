@@ -10,7 +10,8 @@ import sqlite3
 import time
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
+
+import bizconfig
 
 DB = Path(__file__).resolve().parents[2] / "leads.db"
 
@@ -24,12 +25,8 @@ def main():
         print("Belum ada lead sama sekali.")
         return
     c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
-    try:
-        import yaml
-        cfg = yaml.safe_load((DB.parent / "business.yaml").read_text(encoding="utf-8")) or {}
-    except (ImportError, OSError):
-        cfg = {}
-    zone = ZoneInfo(cfg.get("timezone") or "Asia/Jakarta")
+    cfg = bizconfig.load(DB.parent / "business.yaml")[0]
+    zone = bizconfig.zone(cfg.get("timezone"))
     t = lambda x: f"{datetime.fromtimestamp(x, zone):%d/%m %H:%M}" if x else "-"
     if a.chat:
         row = c.execute("SELECT jid FROM leads WHERE phone=? OR jid LIKE ?", (a.chat, f"{a.chat}%")).fetchone()
@@ -45,7 +42,7 @@ def main():
     counts = {s: sum(1 for r in rows if r[3] == s) for s in ("hot", "warm", "cold")}
     cost = sum(r[11] or 0 for r in rows)
     print(f"{len(rows)} lead dalam {a.days:g} hari: {counts['hot']} hot, {counts['warm']} warm, {counts['cold']} cold "
-          f"(biaya AI ~Rp{cost * (cfg.get('idr_per_usd') or 16500):.0f})")
+          f"(biaya AI ~Rp{cost * (cfg.get('idr_per_usd') or bizconfig.IDR_PER_USD):.0f})")
     for jid, phone, name, stage, f0, lin, lout, rep, fup, summ, info, _ in rows:
         info = json.loads(info) if info else {}
         who = name or "(tanpa nama)"
