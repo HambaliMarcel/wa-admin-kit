@@ -1,6 +1,5 @@
-"""WhatsApp sales/support admin for one Hermes profile (the "admin profile"). Built 2026-11 as a rental admin
-(NestHaven Arunika) and made generic: everything about the business is in business.yaml and SOUL.md / VOICE.md
-next to this profile's config.
+"""WhatsApp sales/support admin for one Hermes profile (the "admin profile"). Everything about the business is in
+business.yaml and SOUL.md / VOICE.md next to this profile's config.
 
 Every WhatsApp DM that is not an owner is routed to this profile (gateway.profile_routes in the default profile).
 This plugin:
@@ -21,25 +20,35 @@ import logging
 import random
 import re
 import sqlite3
+import sys
 import threading
 import time
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 HOME = Path(__file__).resolve().parents[2]                      # the admin profile (SOUL.md, VOICE.md, business.yaml)
 DB = HOME / "leads.db"
 
 
 def _load_cfg():
+    """(config, time zone, problem). Raising here would leave Hermes running this profile without any of the hooks,
+    so a config that can't be used is reported in `problem` and every prospect message is dropped instead."""
     try:
         import yaml
-        return yaml.safe_load((HOME / "business.yaml").read_text(encoding="utf-8")) or {}
-    except Exception as e:                                       # a broken file must not take the gateway down
-        logging.getLogger("wa-admin").error("wa-admin: business.yaml unreadable: %r", e)
-        return {}
+        cfg = yaml.safe_load((HOME / "business.yaml").read_text(encoding="utf-8")) or {}
+        if not [str(o["phone"]) for o in cfg.get("owners") or []]:
+            raise ValueError("no owners listed")
+        return cfg, ZoneInfo(cfg.get("timezone") or "Asia/Jakarta"), ""
+    except Exception as e:
+        return {}, None, repr(e)
 
 
-CFG = _load_cfg()
+CFG, ZONE, BROKEN = _load_cfg()
+if BROKEN:
+    logging.getLogger("wa-admin").error("wa-admin: NOT SERVING, business.yaml or its timezone is unusable (on Windows "
+                                        "the tzdata package is needed): %s", BROKEN)
 ADMIN_NAME = CFG.get("admin_name", "Admin")
 BRAND = CFG.get("brand", "")
 OFFER = CFG.get("offer", BRAND)
@@ -61,10 +70,10 @@ DEAL_TITLE = DEAL.get("title", "DEAL SIAP")
 DEAL_FIELDS = DEAL.get("fields") or {"bk_dates": ["Tanggal", "dates / time agreed"], "bk_people": ["Jumlah", "quantity / people"],
                                      "bk_price": ["Harga", "the agreed total price"]}
 PEAK = CFG.get("peak_calendar") or {}
+IDR_PER_USD = CFG.get("idr_per_usd") or 16500
 STAGES = {"cold": 0, "warm": 1, "hot": 2}
 log = logging.getLogger("wa-admin")
 _lock = threading.Lock()
-_loop_started = False
 _timers = {}                 # jid -> pending classify timer
 CLASSIFY_AFTER_S = 90
 
@@ -131,8 +140,17 @@ FUNNEL_SCHEMA = {
 
 
 # --- storage ---------------------------------------------------------------------------------------------
+class _Conn(sqlite3.Connection):
+    def __exit__(self, *exc):                  # sqlite3's own `with` commits but leaves the connection open
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
+
+
 def _db():
-    c = sqlite3.connect(DB, timeout=20)
+    c = sqlite3.connect(DB, timeout=20, factory=_Conn)
+    c.execute("PRAGMA journal_mode=WAL")       # the gateway, its threads and the leads page all write
     c.executescript("""
         CREATE TABLE IF NOT EXISTS leads(jid TEXT PRIMARY KEY, phone TEXT, name TEXT, first_ts REAL, last_in_ts REAL,
             last_out_ts REAL, stage TEXT DEFAULT 'cold', stage_ts REAL, reported TEXT DEFAULT '', followup_ts REAL,
@@ -173,11 +191,28 @@ def _setting(c, k, default=""):
     return r[0] if r and r[0] is not None else default
 
 
+def _local(ts=None):
+    """`ts` (default now) on the business's clock, whatever the PC's own time zone is."""
+    return datetime.fromtimestamp(time.time() if ts is None else ts, ZONE)
+
+
+def _clean_name(name):
+    """A display name is the sender's own text and ends up in prompts and owner notices: one short printable line."""
+    return "".join(ch for ch in " ".join(str(name or "").split()) if ch.isprintable())[:60]
+
+
+_env_failed = False
+
+
 def _env(name):
+    global _env_failed
     try:
         from gateway.session_context import get_session_env
         return get_session_env(name) or ""
-    except Exception:
+    except Exception as e:
+        if not _env_failed:
+            _env_failed = True
+            log.error("wa-admin: Hermes session info unavailable, chats are NOT logged or polished: %r", e)
         return ""
 
 
@@ -214,6 +249,59 @@ def send(to, text, kind):
     if not ok:
         log.warning("wa-admin: %s to %s failed: %s", kind, jid, err)
     return ok
+
+
+# --- model calls and their cost --------------------------------------------------------------------------
+# USD per million tokens: input, output, cache read, cache write. A key matches any model name that contains it;
+# `prices:` in business.yaml overrides or adds rows.
+PRICES = {"sonnet": (2.0, 10.0, 0.10, 2.50), "haiku": (0.10, 0.50, 0.01, 0.125), **(CFG.get("prices") or {})}
+_api = None
+
+
+def usd(model, inp, out, cache_read=0, cache_write=0):
+    key = max((k for k in PRICES if k in model), key=len, default=None)
+    if key is None:
+        log.warning("wa-admin: no price for model %s, counted at the highest one", model)
+        price = max(PRICES.values(), key=lambda p: p[1])
+    else:
+        price = PRICES[key]
+    return sum(n * p for n, p in zip((inp, out, cache_read, cache_write), price)) / 1e6
+
+
+def _add_cost(jid, model, inp, out, cache_read=0, cache_write=0):
+    try:
+        cost = usd(model, inp or 0, out or 0, cache_read or 0, cache_write or 0)
+        with _lock, _db() as c:
+            c.execute("UPDATE leads SET cost_usd=COALESCE(cost_usd,0)+? WHERE jid=?", (cost, jid))
+    except Exception as e:                       # bookkeeping must never cost the prospect a reply
+        log.warning("wa-admin: cost of a %s call not recorded: %r", model, e)
+
+
+def _ask(jid, timeout, retries, **req):
+    """Every model call this plugin makes goes through here, so its cost lands on the lead."""
+    global _api
+    if _api is None:
+        import os
+        import anthropic
+        _api = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    resp = _api.with_options(timeout=timeout, max_retries=retries).messages.create(**req)
+    u = resp.usage
+    _add_cost(jid, req["model"], u.input_tokens, u.output_tokens, getattr(u, "cache_read_input_tokens", 0),
+              getattr(u, "cache_creation_input_tokens", 0))
+    return resp
+
+
+def _no_thinking(model):
+    """Only Haiku takes a "disabled" thinking block; Sonnet rejects it."""
+    return {"thinking": {"type": "disabled"}} if "haiku" in model else {}
+
+
+def on_post_api_request(model="", usage=None, **kwargs):
+    """The reply itself is the gateway's call, not ours: add its cost here."""
+    jid = _env("HERMES_SESSION_CHAT_ID")
+    if usage and jid and _whatsapp_dm():
+        _add_cost(jid, str(model or ADMIN_MODEL), usage.get("input_tokens"), usage.get("output_tokens"),
+                  usage.get("cache_read_tokens"), usage.get("cache_write_tokens"))
 
 
 # --- abuse guard -----------------------------------------------------------------------------------------
@@ -352,7 +440,7 @@ def on_pre_llm_call(user_message=None, platform="", sender_id="", **kwargs):
     now = time.time()
     text = user_message if isinstance(user_message, str) else json.dumps(user_message, ensure_ascii=False)[:2000]
     phone = _phone_of(jid, sender_id, _env("HERMES_SESSION_USER_ID"), _env("HERMES_SESSION_USER_ID_ALT"))
-    name = _env("HERMES_SESSION_USER_NAME")
+    name = _clean_name(_env("HERMES_SESSION_USER_NAME"))
     with _lock, _db() as c:
         new = c.execute("SELECT 1 FROM leads WHERE jid=?", (jid,)).fetchone() is None
         c.execute("INSERT INTO leads(jid, phone, name, first_ts, last_in_ts, stage, stage_ts) VALUES (?,?,?,?,?, 'cold', ?) "
@@ -376,16 +464,15 @@ def on_pre_llm_call(user_message=None, platform="", sender_id="", **kwargs):
         notes.append(f"Arahan pemilik khusus untuk chat ini: {instr}")
     for ts, role, x in extra:
         notes.append(f"Pesan {'dari pemilik' if role == 'owner' else 'follow-up otomatis'} yang sudah terkirim ke penanya "
-                     f"({time.strftime('%d/%m %H:%M', time.localtime(ts))}): {x}")
+                     f"({_local(ts):%d/%m %H:%M}): {x}")
     # date sense for availability and the "owner answers in the morning" rule, and the booked dates
-    t = time.localtime(now)
-    notes.append(f"Sekarang {['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu','Minggu'][t.tm_wday]}, "
-                 f"{time.strftime('%d-%m-%Y %H:%M', t)} {TZ}" + (" (malam: urusan yang butuh pemilik dijawab pemilik besok pagi)"
-                                                               if t.tm_hour >= 23 or t.tm_hour < 6 else ""))
+    t = _local(now)
+    notes.append(f"Sekarang {['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu','Minggu'][t.weekday()]}, "
+                 f"{t:%d-%m-%Y %H:%M} {TZ}" + (" (malam: urusan yang butuh pemilik dijawab pemilik besok pagi)"
+                                              if t.hour >= 23 or t.hour < 6 else ""))
     # weekday slips in round 5 ("check-out Senin... eh Minggu 9 Nov"): hand it the next days instead of making it count
     days = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
-    notes.append("Kalender: " + ", ".join(f"{days[time.localtime(now + i * 86400).tm_wday]} {time.strftime('%d/%m', time.localtime(now + i * 86400))}"
-                                          for i in range(14)))
+    notes.append("Kalender: " + ", ".join(f"{days[d.weekday()]} {d:%d/%m}" for d in (t + timedelta(i) for i in range(14))))
     peaks = _peaks()
     if PEAK.get("enabled"):
         notes.append(f"Periode PEAK ({PEAK.get('note') or 'harga peak'}): " +
@@ -446,7 +533,7 @@ def _peaks():
         spec = importlib.util.spec_from_file_location("wa_admin_holidays", Path(__file__).with_name("holidays.py"))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.upcoming(120)
+        return mod.upcoming(120, _local().date())
     except Exception as e:
         log.warning("wa-admin: peak calendar unavailable: %r", e)
         return []
@@ -454,7 +541,7 @@ def _peaks():
 
 def upcoming_bookings(limit=20):
     """Booked stays from today on, as 'dd-mm-yyyy s/d dd-mm-yyyy' (no names: the admin must not leak who)."""
-    today = time.strftime("%Y-%m-%d")
+    today = f"{_local():%Y-%m-%d}"
     with _lock, _db() as c:
         rows = c.execute("SELECT start, end FROM bookings WHERE end>=? ORDER BY start LIMIT ?", (today, limit)).fetchall()
     fmt = lambda d: f"{d[8:10]}-{d[5:7]}-{d[0:4]}"
@@ -502,12 +589,15 @@ def on_transform_llm_output(response_text="", **kwargs):
         _voiced.discard(jid)
         parts = _paragraphs(response_text)
     else:
-        parts = _style(response_text, chat, earlier, name, _reply_lang(jid, instr)) or _paragraphs(response_text)
+        parts = _style(jid, response_text, chat, earlier, name, _reply_lang(jid, instr)) or _paragraphs(response_text)
     parts = _polish(parts, earlier)
-    text = "\n\n".join(parts)
-    with _lock, _db() as c:
-        c.execute("INSERT INTO msgs VALUES (?,?,?,?)", (jid, time.time(), "admin", text[:4000]))
-        c.execute("UPDATE leads SET last_out_ts=? WHERE jid=?", (time.time(), jid))
+    if parts:
+        text = "\n\n".join(parts)
+        with _lock, _db() as c:
+            c.execute("INSERT INTO msgs VALUES (?,?,?,?)", (jid, time.time(), "admin", text[:4000]))
+            c.execute("UPDATE leads SET last_out_ts=? WHERE jid=?", (time.time(), jid))
+    else:
+        log.warning("wa-admin: the model wrote nothing sendable for %s, nothing sent", jid)
     # judge the lead once the chat pauses: every reply in a quick back-and-forth re-reading a growing transcript
     # cost ~Rp7 each in the first real test (Rp106 for 16 messages)
     with _lock:
@@ -518,6 +608,8 @@ def on_transform_llm_output(response_text="", **kwargs):
         t.daemon = True
         _timers[jid] = t
         t.start()
+    if not parts:
+        return " "          # the gateway ignores "" and would send the draft; WhatsApp sends nothing for a blank
     _human_pause(jid, parts[0])
     _send_rest(jid, parts[1:])
     return parts[0]
@@ -533,7 +625,7 @@ _inbound = {}
 def _human_pause(jid, first):
     if not HUMAN_DELAY:
         return
-    night = not 6 <= time.localtime().tm_hour < 23
+    night = not 6 <= _local().hour < 23
     target = random.uniform(15, 45) if night else random.uniform(8, 25)
     target += min(len(first) / 25, 6)                        # a longer first bubble takes longer to type
     wait = target - (time.time() - _inbound.pop(jid, time.time()))
@@ -554,15 +646,13 @@ STYLE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["b
 WHO = {"prospect": "calon", "admin": ADMIN_NAME.lower(), "owner": "owner", "follow-up": ADMIN_NAME.lower()}
 
 
-def _style(draft, chat, earlier, name="", lang="Indonesia"):
-    import os
-    import anthropic
+def _style(jid, draft, chat, earlier, name="", lang="Indonesia"):
     try:
         guide = (HOME / "STYLE.md").read_text(encoding="utf-8")
     except OSError:
         return None
     lines = "\n".join(f"{WHO.get(r, r)}: {' '.join(str(x).split())[:400]}" for r, x in chat)
-    prompt = (f"Sekarang {time.strftime('%A %d-%m-%Y %H:%M')} {TZ}\n"
+    prompt = (f"Sekarang {_local():%A %d-%m-%Y %H:%M} {TZ}\n"
               + f"BAHASA BALASAN: {lang}\n"
               + (f"Nama calon: {name}\n" if name and not name.isdigit() else "")
               + f"\nObrolan terakhir (lama ke baru):\n{lines or '(belum ada)'}\n"
@@ -570,9 +660,8 @@ def _style(draft, chat, earlier, name="", lang="Indonesia"):
               + ("\n".join("- " + " ".join(x.split())[:200] for x in earlier[:6]) or "(belum ada)")
               + f"\n\nDRAFT jawaban {ADMIN_NAME} buat pesan terakhir calon:\n<<<\n{draft}\n>>>")
     try:
-        client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"), timeout=25, max_retries=1)
-        resp = client.messages.create(
-            model=MODEL, max_tokens=900, thinking={"type": "disabled"},
+        resp = _ask(
+            jid, 25, 1, model=MODEL, max_tokens=900, **_no_thinking(MODEL),
             output_config={"effort": "medium", "format": {"type": "json_schema", "schema": STYLE_SCHEMA}},
             system=[{"type": "text", "text": guide, "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content": prompt}])
@@ -594,7 +683,7 @@ def _style(draft, chat, earlier, name="", lang="Indonesia"):
 
 
 def _key_numbers(text):
-    """Prices, clock times and wa.me numbers, reduced to their significant digits so "Rp450.000" == "450rb" and
+    """Prices, clock times and wa.me numbers, reduced to their significant digits so "Rp250.000" == "250rb" and
     "Rp7.000.000" == "7jt"."""
     found = set(re.findall(r"wa\.me/(\d+)", text))
     money = r"(?:rp\.?\s*)(\d[\d.,]*)|(\d[\d.,]*)\s*(?:rb|ribu|k\b|jt|juta|mio)"
@@ -636,7 +725,7 @@ def _polish(parts, earlier):
             out.append(p)
     if len(out) > BUBBLES:
         out = out[:BUBBLES - 1] + ["\n".join(out[BUBBLES - 1:])]
-    return out or ["oke kak"]
+    return out
 
 
 LAUGH = re.compile(r"[ \t]*\b(?:he){2,}\b|[ \t]*\bwk(?:wk)+\b", re.I)
@@ -712,7 +801,7 @@ def archive_test_lead(jid):
         if not c.execute("SELECT 1 FROM msgs WHERE jid=? LIMIT 1", (jid,)).fetchone():
             c.execute("DELETE FROM leads WHERE jid=?", (jid,))
             return None
-        stamp = time.strftime("%d/%m %H:%M", time.localtime(row[0] or time.time()))
+        stamp = f"{_local(row[0] or time.time()):%d/%m %H:%M}"
         new = f"{jid}~tes-{int(time.time())}"
         cols = [r[1] for r in c.execute("PRAGMA table_info(leads)")]
         c.execute(f"INSERT INTO leads({','.join(cols)}) SELECT {','.join('?' if k == 'jid' else k for k in cols)} "
@@ -735,8 +824,6 @@ def _safe(fn, *a):
 
 # --- funnel ----------------------------------------------------------------------------------------------
 def classify(jid):
-    import os
-    import anthropic
     with _lock, _db() as c:
         lead = c.execute("SELECT phone, name, stage, reported, status, COALESCE(stage_lock,0) FROM leads WHERE jid=?", (jid,)).fetchone()
         chat = c.execute("SELECT ts, role, text FROM msgs WHERE jid=? ORDER BY ts DESC LIMIT 40", (jid,)).fetchall()[::-1]
@@ -748,21 +835,20 @@ def classify(jid):
     # bad message can't earn a fresh strike on every later reply (the "Iya" block of 2026-11-01)
     new = lambda t, r: ">>" if r == "prospect" and t > judged else "  "
     # today's date up front: "besok tgl 3" became "3 Feb" in an owner question without it (simulation round 5)
-    transcript = (f"Today: {time.strftime('%A %d %B %Y %H:%M')} WIB\n"
+    transcript = (f"Today: {_local():%A %d %B %Y %H:%M} {TZ}\n"
                   "ALREADY FORWARDED to the owner: " + (json.dumps(asked, ensure_ascii=False) if asked else "(none)") + "\n\n" +
-                  "\n".join(f"{new(t, r)}[{time.strftime('%d/%m %H:%M', time.localtime(t))}] {r}: {x}" for t, r, x in chat))
+                  "\n".join(f"{new(t, r)}[{_local(t):%d/%m %H:%M}] {r}: {x}" for t, r, x in chat))
     judged_to = max(t for t, _, _ in chat)
-    client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"), timeout=60, max_retries=2)
     # 700 tokens cut the JSON off on long chats with many owner questions (two leads of round 5 were never judged)
-    resp = client.messages.create(
-        model=MODEL, max_tokens=2500, thinking={"type": "disabled"},
+    resp = _ask(
+        jid, 60, 2, model=MODEL, max_tokens=2500, **_no_thinking(MODEL),
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": FUNNEL_SCHEMA}},
         system=FUNNEL_SYSTEM, messages=[{"role": "user", "content": transcript}])
     if resp.stop_reason in ("refusal", "max_tokens"):
         log.warning("wa-admin: classify for %s stopped (%s)", jid, resp.stop_reason)
         return
     info = json.loads("".join(b.text for b in resp.content if getattr(b, "type", "") == "text"))
-    cost = (resp.usage.input_tokens * 0.10 + resp.usage.output_tokens * 0.50) / 1e6
+    info["name"] = _clean_name(info["name"])
     phone, name, old, reported, status, locked = lead
     if locked:                               # the owner set the stage himself: the AI updates the facts, not the stage
         stage = old
@@ -770,8 +856,8 @@ def classify(jid):
         stage = info["stage"] if STAGES[info["stage"]] >= STAGES.get(old or "cold", 0) else old
     with _lock, _db() as c:
         c.execute("UPDATE leads SET stage=?, stage_ts=CASE WHEN stage=? THEN stage_ts ELSE ? END, info=?, summary=?, "
-                  "name=COALESCE(NULLIF(name,''), ?), cost_usd=cost_usd+? WHERE jid=?",
-                  (stage, stage, time.time(), json.dumps(info, ensure_ascii=False), info["summary"], info["name"], cost, jid))
+                  "name=COALESCE(NULLIF(name,''), ?) WHERE jid=?",
+                  (stage, stage, time.time(), json.dumps(info, ensure_ascii=False), info["summary"], info["name"], jid))
         if stage != old:
             _trail(c, jid, "AI", f"naik ke {stage.upper()}: {info['next_step']}")
     # recap to the owner the first time a lead is warm, and again when it turns hot (only for leads still with the
@@ -859,13 +945,13 @@ def recap(jid, phone, name, stage, info):
 
 # --- follow-up -------------------------------------------------------------------------------------------
 def _start_loop():
-    """One background loop per gateway process, started on the first turn this profile serves."""
-    global _loop_started
-    with _lock:
-        if _loop_started:
-            return
-        _loop_started = True
-    threading.Thread(target=_follow_loop, daemon=True, name="wa-admin-followup").start()
+    """One background loop per gateway process, started on the first turn this profile serves. owner-guard loads this
+    file a second time under another module name, so the claim lives on `sys`, not in this module."""
+    if BROKEN:
+        return
+    t = threading.Thread(target=_follow_loop, daemon=True, name="wa-admin-followup")
+    if vars(sys).setdefault(f"_wa_admin_followup:{DB}", t) is t:
+        t.start()
 
 
 def _follow_loop():
@@ -891,7 +977,7 @@ def follow_up_due(now=None):
     """24 h after the admin's last reply with no answer: one follow-up written for this chat. Two days after that, a
     second one, only for warm/hot leads. Owner feedback, 2026-11-02: the fixed text read like a mass blast."""
     now = now or time.time()
-    if not 8 <= time.localtime(now).tm_hour < 21:          # nobody wants a "masih minat kak?" at 1 a.m.
+    if not 8 <= _local(now).hour < 21:                    # nobody wants a "masih minat kak?" at 1 a.m.
         return []
     with _lock, _db() as c:
         if _setting(c, "bot_on", "1") != "1":
@@ -912,10 +998,14 @@ def follow_up_due(now=None):
                 continue
             fallback = FOLLOW_TEXT if _lang(c, jid) == "id" else FOLLOW_TEXT_EN
         task = FOLLOW1_TASK if col == "followup_ts" else FOLLOW2_TASK
-        parts = _compose(jid, task) or [fallback]
-        if _deliver(jid, parts, "follow-up"):
-            with _lock, _db() as c:
-                _trail(c, jid, "system", label + " terkirim")
+        parts = _compose(jid, task)
+        if parts is None:                                   # composing failed; an empty answer sends nothing
+            parts = [fallback]
+        sent = bool(parts) and _deliver(jid, parts, "follow-up")
+        with _lock, _db() as c:
+            _trail(c, jid, "system", label + (" terkirim" if sent else " GAGAL terkirim, tidak diulang" if parts
+                                             else " dilewati: model tidak menulis apa-apa"))
+        if sent:
             done.append(jid)
     return done
 
@@ -937,18 +1027,21 @@ def morning_due(now=None):
     prospect it promised news "besok pagi" - with the owners' answer if they wrote one (Arahan / a message), else an
     honest update so nobody is left hanging."""
     now = now or time.time()
-    lt = time.localtime(now)
-    today = time.strftime("%Y-%m-%d", lt)
-    since = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)) - 4 * 3600     # yesterday 20.00
+    lt = _local(now)
+    today = f"{lt:%Y-%m-%d}"
+    since = lt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() - 4 * 3600     # yesterday 20.00
     with _lock, _db() as c:
         if _setting(c, "bot_on", "1") != "1":
             return []
         waiting = c.execute("SELECT jid, name, phone, COALESCE(asked,'[]'), awaiting_ts, booking_ts FROM leads "
                             "WHERE awaiting_ts>=? AND COALESCE(status,'active')='active' ORDER BY awaiting_ts", (since,)).fetchall()
         digest_done = _setting(c, "digest_date") == today
-    if waiting and (lt.tm_hour, lt.tm_min) >= (7, 30) and lt.tm_hour < 11 and not digest_done:
-        with _lock, _db() as c:
-            c.execute("INSERT INTO settings(k, v) VALUES ('digest_date', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (today,))
+    digest = bool(waiting) and (lt.hour, lt.minute) >= (7, 30) and lt.hour < 11 and not digest_done
+    if digest:
+        with _lock, _db() as c:     # one statement, so only one caller can claim today's digest
+            digest = c.execute("INSERT INTO settings(k, v) VALUES ('digest_date', ?) ON CONFLICT(k) DO UPDATE SET "
+                               "v=excluded.v WHERE settings.v IS NOT excluded.v", (today,)).rowcount == 1
+    if digest:
         lines = []
         for jid, name, phone, asked, _, booking in waiting:
             qs = json.loads(asked)[-3:]
@@ -958,7 +1051,7 @@ def morning_due(now=None):
                 f"yang sampein: {PAGE}")
         for o in OWNERS:
             send(o, text, "owner-digest")
-    if not ((lt.tm_hour, lt.tm_min) >= (8, 30) and lt.tm_hour < 11):
+    if not ((lt.hour, lt.minute) >= (8, 30) and lt.hour < 11):
         return []
     done = []
     for jid, *_ in waiting:
@@ -976,16 +1069,20 @@ def morning_due(now=None):
             if talked and not answered:          # someone already wrote to them this morning
                 c.execute("UPDATE leads SET awaiting_ts=NULL WHERE jid=?", (jid,))
                 continue
-            c.execute("UPDATE leads SET morning_ts=?, awaiting_ts=NULL WHERE jid=?", (now, jid))
+            if c.execute("UPDATE leads SET morning_ts=?, awaiting_ts=NULL WHERE jid=? AND awaiting_ts=? "
+                         "AND COALESCE(morning_ts,0)<awaiting_ts", (now, jid, awaiting)).rowcount != 1:
+                continue
         answer = (f"Owner udah jawab lewat arahan ini: \"{instr}\". Sampein jawabannya dengan natural dan lanjutin ke langkah "
                   "berikutnya (misal kirim info transfer dari owner, atau ajak survei)." if answered and instr else
                   "Owner belum ngasih jawaban. Bilang jujur kamu masih nunggu konfirmasi owner dan bakal kabarin begitu ada, "
                   "tanpa nyalahin siapa-siapa; kalau ada yang bisa dia siapin sambil nunggu (tanggal pasti, jumlah orang), "
                   "tanya satu aja.")
         parts = _compose(jid, MORNING_TASK.format(answer=answer))
-        if parts and _deliver(jid, parts, "follow-up"):
-            with _lock, _db() as c:
-                _trail(c, jid, "system", "update pagi ke calon terkirim" + (" (pakai arahan owner)" if answered else ""))
+        sent = bool(parts) and _deliver(jid, parts, "follow-up")
+        with _lock, _db() as c:
+            _trail(c, jid, "system", "update pagi ke calon " + ("terkirim" if sent else "GAGAL, tidak diulang")
+                   + (" (pakai arahan owner)" if answered else ""))
+        if sent:
             done.append(jid)
     return done
 
@@ -998,9 +1095,8 @@ def _not_a_prospect(jid):
 
 
 def _compose(jid, task):
-    """A message the admin starts itself (follow-ups, morning updates), written by the admin model with the chat so far."""
-    import os
-    import anthropic
+    """A message the admin starts itself (follow-ups, morning updates), written by the admin model with the chat so far.
+    None when it could not be composed, [] when the model had nothing to say."""
     with _lock, _db() as c:
         chat = c.execute("SELECT ts, role, text FROM msgs WHERE jid=? AND role IN ('prospect','admin','owner','follow-up') "
                          "ORDER BY ts DESC LIMIT 24", (jid,)).fetchall()[::-1]
@@ -1010,12 +1106,12 @@ def _compose(jid, task):
     if not chat:
         return None
     who = {"prospect": "calon", "admin": f"kamu ({ADMIN_NAME})", "owner": "owner (dari nomor ini)", "follow-up": f"kamu ({ADMIN_NAME})"}
-    lines = "\n".join(f"[{time.strftime('%d/%m %H:%M', time.localtime(t))}] {who.get(r, r)}: {x}" for t, r, x in chat)
+    lines = "\n".join(f"[{_local(t):%d/%m %H:%M}] {who.get(r, r)}: {x}" for t, r, x in chat)
     booked = upcoming_bookings()
     peaks = _peaks()
     notes = ("- Tanggal yang SUDAH terisi: " + ("; ".join(booked) if booked else "belum ada") + "\n"
              + "- Periode PEAK: " + ("; ".join(f"{p['start']}..{p['end']} ({p['name']})" for p in peaks) if peaks else "tidak ada") + "\n")
-    prompt = (f"[Catatan internal]\n- Sekarang {time.strftime('%A %d-%m-%Y %H:%M')} {TZ}\n- BAHASA BALASAN: {_reply_lang(jid, instr)}\n"
+    prompt = (f"[Catatan internal]\n- Sekarang {_local():%A %d-%m-%Y %H:%M} {TZ}\n- BAHASA BALASAN: {_reply_lang(jid, instr)}\n"
               + (f"- Arahan pemilik khusus chat ini: {instr}\n" if instr else "") + notes +
               f"\nObrolan sejauh ini:\n{lines}\n\nTugas: {task}\nTulis langsung pesannya aja (bubble dipisah baris kosong).")
     try:
@@ -1023,13 +1119,15 @@ def _compose(jid, task):
         req = with_voice({"model": ADMIN_MODEL, "max_tokens": 3000,
                           "system": [{"type": "text", "text": soul, "cache_control": {"type": "ephemeral"}}]})
         _voiced.discard(_env("HERMES_SESSION_CHAT_ID"))
-        client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"), timeout=60, max_retries=1)
-        r = client.messages.create(messages=[{"role": "user", "content": prompt}], **req)
+        r = _ask(jid, 60, 1, messages=[{"role": "user", "content": prompt}], **req)
         text = "".join(b.text for b in r.content if b.type == "text").strip()
     except Exception as e:
         log.warning("wa-admin: composing a message for %s failed: %r", jid, e)
         return None
-    return _polish(_paragraphs(text), earlier) if text else None
+    parts = _polish(_paragraphs(text), earlier)
+    if not parts:
+        log.warning("wa-admin: the model wrote nothing to send to %s", jid)
+    return parts
 
 
 def _deliver(jid, parts, kind):
@@ -1067,12 +1165,19 @@ def dispatch_check(src, text, ids):
     strip a leading "/" so it can't run a gateway command. Shared with the default profile's owner-guard."""
     jid = str(getattr(src, "chat_id", "") or "")
     if jid and not str(jid).endswith("@g.us"):
-        phone, name = _phone_of(*ids), str(getattr(src, "user_name", "") or "")
-        if guard_inbound(jid, phone, name, text) is not None:
-            return {"action": "skip", "reason": "wa-admin abuse guard"}
-        if _silenced(jid):
-            _take_silently(jid, phone, name, text)
-            return {"action": "skip", "reason": "owner took over / admin off"}
+        if BROKEN:
+            log.error("wa-admin: message dropped, business.yaml is unusable: %s", BROKEN)
+            return {"action": "skip", "reason": "wa-admin config broken"}
+        try:            # fail closed: Hermes lets the message through when a hook raises
+            phone, name = _phone_of(*ids), _clean_name(getattr(src, "user_name", ""))
+            if guard_inbound(jid, phone, name, text) is not None:
+                return {"action": "skip", "reason": "wa-admin abuse guard"}
+            if _silenced(jid):
+                _take_silently(jid, phone, name, text)
+                return {"action": "skip", "reason": "owner took over / admin off"}
+        except Exception as e:
+            log.error("wa-admin: abuse guard failed, message dropped: %r", e)
+            return {"action": "skip", "reason": "wa-admin guard failed"}
     if text.lstrip().startswith("/"):
         return {"action": "rewrite", "text": text.lstrip().lstrip("/").strip() or "halo"}
     return None
@@ -1084,3 +1189,4 @@ def register(ctx) -> None:
     ctx.register_hook("pre_tool_call", on_pre_tool_call)
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
     ctx.register_hook("transform_llm_output", on_transform_llm_output)
+    ctx.register_hook("post_api_request", on_post_api_request)
