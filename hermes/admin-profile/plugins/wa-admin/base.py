@@ -6,6 +6,7 @@ import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from . import bizconfig, storage
 from .storage import is_test, setting as _setting, trail as _trail
@@ -54,6 +55,11 @@ def _db():
 def _local(ts=None):
     """`ts` (default now) on the business's clock, whatever the PC's own time zone is."""
     return datetime.fromtimestamp(time.time() if ts is None else ts, ZONE)
+
+
+def chat_link(jid):
+    """The leads page, opened at this chat. "" when business.yaml has no page_url."""
+    return f"{PAGE}#lead={quote(jid, safe='')}" if PAGE else ""
 
 
 def _clean_name(name):

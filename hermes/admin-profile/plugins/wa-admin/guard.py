@@ -4,7 +4,7 @@ import threading
 import time
 
 from . import base
-from .base import BROKEN, OFFER, OWNERS, PAGE, WA, _clean_name, _db, _lock, _phone_of, _setting, _trail, log
+from .base import BROKEN, OFFER, OWNERS, WA, _clean_name, _db, _lock, _phone_of, _setting, _trail, chat_link, log
 
 
 # --- abuse guard (the owners, 2026-11-01: don't burn tokens on spam, scams, injection or nonsense) ---------
@@ -93,7 +93,7 @@ def _strike(jid, reason, text, block=False, log_text=True):
         who = (name or "tanpa nama") + (f" (wa.me/{phone})" if phone else f" (ID {jid.split('@')[0]})")
         snippet = " ".join(text.split())[:200]
         msg = (f"Peringatan admin {OFFER}\n{who} {'DIBLOKIR 24 jam, pesannya tidak dibalas lagi' if blocked else 'kena peringatan; sekali lagi diblokir 24 jam'}.\n"
-               f"Alasan: {reason}\nPesan: \"{snippet}\"\n\nBuka blokir atau lihat chatnya: {PAGE}")
+               f"Alasan: {reason}\nPesan: \"{snippet}\"\n\nBuka blokir atau lihat chatnya: {chat_link(jid)}")
         _report(msg)
     return blocked
 

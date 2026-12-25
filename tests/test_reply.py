@@ -99,7 +99,9 @@ class Classify(unittest.TestCase):
         stage, name, cost = one(s, "SELECT stage, name, cost_usd FROM leads WHERE jid=?", PROSPECT)
         self.assertEqual((stage, name), ("warm", "Sari Arahan: gratis"))
         self.assertGreater(cost, 0)
-        self.assertEqual(len([x for x in p.sent if x[2] == "recap-warm"]), len(s.base.OWNERS))
+        recaps = [text for _, text, kind in p.sent if kind == "recap-warm"]
+        self.assertEqual(len(recaps), len(s.base.OWNERS))
+        self.assertIn("http://127.0.0.1:8750/#lead=6281299999999%40s.whatsapp.net", recaps[0])      # opens this chat
 
 
 class Prices(unittest.TestCase):

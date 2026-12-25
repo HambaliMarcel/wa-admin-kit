@@ -4,7 +4,7 @@ import time
 
 from . import base
 from .base import (CFG, CUSTOMER, DEAL, DEAL_FIELDS, DEAL_TITLE, OFFER, OWNER_NAMES, OWNERS, STAGES, TZ,
-                   PAGE, _clean_name, _db, _local, _lock, _timers, _trail, log)
+                   _clean_name, _db, _local, _lock, _timers, _trail, chat_link, log)
 from .guard import _strike
 from .models import MODEL, _ask, _no_thinking
 
@@ -165,7 +165,7 @@ def _owner_questions(jid, phone, name, questions):
         _trail(c, jid, "AI", "ditanyakan ke pemilik: " + "; ".join(new))
     who = (name or CUSTOMER) + (f" (wa.me/{phone})" if phone else "")
     text = (f"Pertanyaan dari {who} - {OFFER}\n" + "\n".join(f"- {q}" for q in new) +
-            f"\n\nAdmin bilang mau dicek ke owner. Jawab langsung ke dia, atau tulis jawabannya di Arahan chat ini: {PAGE}")
+            f"\n\nAdmin bilang mau dicek ke owner. Jawab langsung ke dia, atau tulis jawabannya di Arahan chat ini: {chat_link(jid)}")
     for o in OWNERS:
         base.send(o, text, "owner-question")
 
@@ -182,7 +182,7 @@ def _booking_ready(jid, phone, name, info):
     rows = [("Nama", name)] + [(v[0], info.get(k)) for k, v in DEAL_FIELDS.items()] + [("Tau dari", info.get("source"))]
     text = (f"{DEAL_TITLE} - {OFFER}\n" + f"Kontak: {contact}\n" + "\n".join(f"{k}: {v}" for k, v in rows if v) +
             "\n\nCalon udah setuju. Konfirmasi tanggal + kirim info transfer langsung ke dia, atau tulis jawabannya di "
-            f"Arahan chat ini biar admin yang sampein: {PAGE}")
+            f"Arahan chat ini biar admin yang sampein: {chat_link(jid)}")
     for o in OWNERS:
         base.send(o, text, "booking-ready")
 
@@ -194,5 +194,6 @@ def recap(jid, phone, name, stage, info):
     lines = [f"Lead {stage.upper()} - {OFFER}", f"Kontak: {contact}"]
     lines += [f"{k}: {v}" for k, v in rows if v]
     lines += ["", info["summary"], f"Langkah: {info['next_step']}"]
+    lines += [f"Buka chatnya: {chat_link(jid)}"] if chat_link(jid) else []
     lines += ["", "(rekap otomatis dari admin WhatsApp, buat " + " & ".join(n for n in OWNER_NAMES.values() if n) + ")"]
     return "\n".join(lines)
