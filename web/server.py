@@ -3,6 +3,9 @@
     python server.py                       # http://127.0.0.1:8750
     python server.py --host 0.0.0.0        # reachable from the LAN / tailnet; needs WA_ADMIN_TOKEN
 
+/api/leads/bookings.ics is the owners' bookings as a calendar feed. Calendar services can't log in, so with a token
+it takes a key derived from it (?key=, shown in /api/leads); without a token it answers on loopback only.
+
 WA_ADMIN_TOKEN, when set, is required on every request: "Authorization: Bearer <token>" for the API, a login form
 (cookie) for the page. Any --host other than loopback refuses to start without it. Requests are answered only when
 their Host is a loopback name, the --host address, the host of page_url (business.yaml), or one given with
@@ -15,6 +18,7 @@ import hmac
 import ipaddress
 import json
 import os
+import time
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -54,6 +58,18 @@ def _same(a, b):
     return hmac.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
 
 
+def feed_key(token):
+    return hmac.new(token.encode(), b"wa-admin bookings", "sha256").hexdigest()[:32]
+
+
+def _days(qs, default=None):
+    """The ?days= of a query: 1 to 3650, or None when it is not that."""
+    value = qs.get("days", [""])[0]
+    if not value:
+        return default
+    return int(value) if value.isdecimal() and len(value) <= 4 and 0 < int(value) <= 3650 else None
+
+
 def _session(token):
     """The cookie's value: proves the token was entered without storing the token itself in the browser."""
     return hmac.new(token.encode(), b"wa-admin page", "sha256").hexdigest()
@@ -70,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         super().end_headers()
 
-    def _send(self, body, ctype, cache="no-store", status=200):
+    def _send(self, body, ctype, cache="no-store", status=200, headers=()):
         gz = "gzip" in (self.headers.get("Accept-Encoding") or "") and len(body) > 1024
         if gz:
             body = gzip.compress(body, 5)
@@ -80,21 +96,41 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", cache)
         self.send_header("Content-Length", str(len(body)))
+        for k, v in headers:
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
     def _json(self, obj):
+        if obj is None:                              # the request made no sense
+            self.send_error(400); return
         self._send(json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _feed(self, key):
+        token = self.server.token
+        if token:
+            if not (_same(key, feed_key(token)) or self._authorised()):
+                self.send_error(401); return
+        elif not (is_loopback(self.client_address[0]) and is_loopback(self._host_name())):
+            self.send_error(403); return
+        self._send(leads_api.bookings_feed(), "text/calendar; charset=utf-8")
+
+    def _download(self, body, ctype, filename):
+        if body is None:
+            self.send_error(400); return
+        self._send(body, ctype, headers=[("Content-Disposition", f'attachment; filename="{filename}"')])
 
     def _login_form(self, status=200):
         self._send(LOGIN.encode(), "text/html; charset=utf-8", status=status)
 
-    def _host_ok(self):
+    def _host_name(self):
         try:
-            name = urlsplit("//" + (self.headers.get("Host") or "")).hostname
+            return urlsplit("//" + (self.headers.get("Host") or "")).hostname or ""
         except ValueError:
-            return False
-        return name in self.server.hosts
+            return ""
+
+    def _host_ok(self):
+        return self._host_name() in self.server.hosts
 
     def _origin_ok(self):
         origin = self.headers.get("Origin")
@@ -122,12 +158,24 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         qs = parse_qs(u.query)
         page = u.path in ("/", "/index.html")
-        if not self._authorised():
+        if u.path == "/api/leads/bookings.ics":
+            self._feed(qs.get("key", [""])[0])
+        elif not self._authorised():
             self._login_form() if page else self.send_error(401)
         elif page:
             self._send((HERE / "index.html").read_bytes(), "text/html; charset=utf-8", "no-cache")
         elif u.path == "/api/leads":
-            self._json(leads_api.overview())
+            key = f"?key={feed_key(self.server.token)}" if self.server.token else ""
+            self._json({**leads_api.overview(), "feed": "/api/leads/bookings.ics" + key})
+        elif u.path == "/api/leads/stats":
+            days = _days(qs, 30)
+            self._json(leads_api.stats(min(days, 366)) if days else None)
+        elif u.path == "/api/leads/search":
+            self._json(leads_api.search(qs.get("q", [""])[0]))
+        elif u.path == "/api/leads/export.csv":
+            days = _days(qs, 0)
+            body = None if days is None else leads_api.export_csv(days, qs.get("stage", [""])[0], qs.get("status", [""])[0])
+            self._download(body, "text/csv; charset=utf-8", f"leads-{leads_api._date(time.time())}.csv")
         elif u.path == "/api/leads/rev":             # cheap "did anything change?" for the page's polling
             self._json({"rev": leads_api.revision()})
         elif u.path == "/api/leads/lead":
@@ -169,8 +217,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw or b"{}")
         except (ValueError, RecursionError):
             self.send_error(400); return
-        r = fn(body) if isinstance(body, dict) else None
-        self._json(r) if r is not None else self.send_error(400)
+        self._json(fn(body) if isinstance(body, dict) else None)
 
     def _login(self, raw):
         # a form post from a no-referrer page carries "Origin: null"; the token itself is the proof here
@@ -208,5 +255,7 @@ if __name__ == "__main__":
                           a.allow_host + os.environ.get("WA_ADMIN_HOSTS", "").split(","))
     except ValueError as e:
         raise SystemExit(str(e))
+    for problem in leads_api.PROBLEMS:
+        print(f"business.yaml: {problem}")
     print(f"leads page on http://{a.host}:{a.port}  (data: {leads_api.DB})")
     srv.serve_forever()

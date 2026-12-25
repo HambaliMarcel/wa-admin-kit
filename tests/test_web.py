@@ -88,6 +88,24 @@ class Local(Base):
         self.assertEqual(api.update_lead({"jid": PROSPECT, "status": "won"}), {"ok": True})
         json.dumps(api.overview())
 
+    def test_numbers_export_and_search(self):
+        status, _, body = self.request("GET", "/api/leads/stats?days=7")
+        self.assertEqual((status, json.loads(body)["days"]), (200, 7))
+        status, headers, body = self.request("GET", "/api/leads/export.csv?stage=cold")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/csv; charset=utf-8"))
+        self.assertIn("attachment", headers["Content-Disposition"])
+        self.assertIn(b"Budi", body)
+        self.assertEqual(json.loads(self.request("GET", "/api/leads/search?q=bud")[2])["results"][0]["jid"], PROSPECT)
+        for bad in ("stats?days=x", "stats?days=0", "export.csv?days=-1", "export.csv?status=gone"):
+            self.assertEqual(self.request("GET", "/api/leads/" + bad)[0], 400, bad)
+
+    def test_feed_without_a_token_answers_on_loopback_only(self):
+        self.assertEqual(json.loads(self.request("GET", "/api/leads")[2])["feed"], "/api/leads/bookings.ics")
+        status, headers, body = self.request("GET", "/api/leads/bookings.ics")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/calendar; charset=utf-8"))
+        self.assertTrue(body.startswith(b"BEGIN:VCALENDAR"))
+        self.assertEqual(self.request("GET", "/api/leads/bookings.ics", host="leads.example.test:8750")[0], 403)
+
     def test_open_host_needs_a_token(self):
         with self.assertRaises(ValueError):
             self.web.make_server("0.0.0.0", 0)
@@ -122,6 +140,16 @@ class WithToken(Base):
         pair = cookie.split(";")[0]
         self.assertEqual(self.request("GET", "/api/leads", headers={"Cookie": pair})[0], 200)
         self.assertIn(b'id="msgs"', self.request("GET", "/", headers={"Cookie": pair})[2])
+
+    def test_feed_takes_its_key_instead_of_the_token(self):
+        auth = {"Authorization": "Bearer " + self.token}
+        feed = json.loads(self.request("GET", "/api/leads", headers=auth)[2])["feed"]
+        self.assertNotIn(self.token, feed)
+        self.assertEqual(self.request("GET", feed, host="leads.example.test:8750")[0], 200)
+        for path in ("/api/leads/bookings.ics", "/api/leads/bookings.ics?key=wrong", "/api/leads/bookings.ics?key=" + self.token):
+            self.assertEqual(self.request("GET", path)[0], 401, path)
+        key = feed.split("=")[1]
+        self.assertEqual(self.request("GET", "/api/leads?key=" + key)[0], 401)          # the key opens the feed only
 
     def test_login_from_another_site_is_refused(self):
         self.assertEqual(self.login(self.token, origin="http://attacker.example")[0], 403)

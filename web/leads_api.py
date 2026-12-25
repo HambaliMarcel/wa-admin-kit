@@ -4,37 +4,43 @@ on/off) the plugin reads on the prospect's next message.
 
 WA_ADMIN_HOME points at the admin profile folder (the one with business.yaml and leads.db).
 """
+import csv
+import io
 import json
 import os
-import sqlite3
+import re
+import statistics
+import sys
 import time
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
+
+# the schema of business.yaml and leads.db and the calendar format are the plugin's
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hermes" / "admin-profile" / "plugins" / "wa-admin"))
+import bizconfig
+import ical
+import storage
+from storage import setting as _setting, trail as _trail
 
 HERMES = Path(os.environ.get("HERMES_HOME") or Path.home() / ("AppData/Local/hermes" if os.name == "nt" else ".hermes"))
 HOME = Path(os.environ.get("WA_ADMIN_HOME") or HERMES / "profiles" / "admin")
 DB = HOME / "leads.db"
 
-
-def _business():
-    try:
-        import yaml
-        return yaml.safe_load((HOME / "business.yaml").read_text(encoding="utf-8")) or {}
-    except Exception:
-        return {}
-
-
-BIZ = _business()
+BIZ, _errors, _warnings = bizconfig.load(HOME / "business.yaml")
+PROBLEMS = _errors + _warnings
 BRIDGE = BIZ.get("bridge_url", "http://127.0.0.1:3000/send")
 STAGES = ("cold", "warm", "hot")
 STATUSES = ("active", "paused", "won", "lost", "blocked")   # blocked = the abuse guard (or an owner) silenced it
 UNIT = {**{"name": BIZ.get("brand", ""), "where": "", "price": "", "listing": ""}, **(BIZ.get("page") or {}),
         "bot": "+" + str(BIZ.get("bot_phone", "")), "brand": BIZ.get("brand", ""), "admin": BIZ.get("admin_name", "Admin")}
 WHO = "Pemilik"
-ZONE = ZoneInfo(BIZ.get("timezone") or "Asia/Jakarta")
-IDR_PER_USD = BIZ.get("idr_per_usd") or 16500
+ZONE = bizconfig.zone(BIZ.get("timezone"))
+IDR_PER_USD = BIZ.get("idr_per_usd") or bizconfig.IDR_PER_USD
+CC = BIZ.get("country_code") or "62"
+OWNERS = tuple(o["phone"] for o in BIZ.get("owners") or [])
+CALENDARS = [c["name"] for c in BIZ.get("calendars") or []]
+DEAL_FIELDS = (BIZ.get("deal") or {}).get("fields") or bizconfig.DEAL_FIELDS
 
 
 def _date(ts):
@@ -42,40 +48,13 @@ def _date(ts):
     return f"{datetime.fromtimestamp(ts, ZONE):%Y-%m-%d}"
 
 
-class _Conn(sqlite3.Connection):
-    def __exit__(self, *exc):                  # sqlite3's own `with` commits but leaves the connection open
-        try:
-            return super().__exit__(*exc)
-        finally:
-            self.close()
-
-
 def _db():
-    c = sqlite3.connect(DB, timeout=20, factory=_Conn)
-    c.execute("PRAGMA journal_mode=WAL")       # the gateway, its threads and this page all write
-    c.executescript("""
-        CREATE TABLE IF NOT EXISTS leads(jid TEXT PRIMARY KEY, phone TEXT, name TEXT, first_ts REAL, last_in_ts REAL,
-            last_out_ts REAL, stage TEXT DEFAULT 'cold', stage_ts REAL, reported TEXT DEFAULT '', followup_ts REAL,
-            info TEXT, summary TEXT, cost_usd REAL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS msgs(jid TEXT, ts REAL, role TEXT, text TEXT);
-        CREATE TABLE IF NOT EXISTS sent(ts REAL, jid TEXT, kind TEXT, ok INTEGER, err TEXT);
-        CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
-        CREATE TABLE IF NOT EXISTS trail(ts REAL, jid TEXT, who TEXT, what TEXT);
-        CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY, start TEXT, end TEXT, source TEXT, name TEXT,
-            note TEXT, jid TEXT, created REAL);
-    """)
-    have = {r[1] for r in c.execute("PRAGMA table_info(leads)")}
-    for col, ddl in (("status", "TEXT DEFAULT 'active'"), ("note", "TEXT"), ("instruction", "TEXT"), ("stage_lock", "INTEGER DEFAULT 0"),
-                     ("strikes", "INTEGER DEFAULT 0"), ("blocked_until", "REAL"), ("flag_reason", "TEXT"), ("abuse_report_ts", "REAL"),
-                     ("hidden", "INTEGER DEFAULT 0")):          # archived: kept in the database, not shown on the page
-        if col not in have:
-            c.execute(f"ALTER TABLE leads ADD COLUMN {col} {ddl}")
-    return c
+    return storage.connect(DB)
 
 
-def _setting(c, k, default=""):
-    r = c.execute("SELECT v FROM settings WHERE k=?", (k,)).fetchone()
-    return r[0] if r and r[0] is not None else default
+def _status(status, blocked_until):
+    """The 24 h block ran out: the plugin clears it on their next message."""
+    return "active" if status == "blocked" and blocked_until and blocked_until < time.time() else status
 
 
 def revision():
@@ -87,7 +66,8 @@ def revision():
                       "+ LENGTH(COALESCE(stage,'')) + LENGTH(COALESCE(note,'')) + LENGTH(COALESCE(instruction,''))),0) "
                       "|| ':' || COALESCE(SUM(cost_usd),0) || ':' || COALESCE(SUM(hidden),0) FROM leads), "
                       "(SELECT COALESCE(GROUP_CONCAT(v, '|'),'') FROM settings), "
-                      "(SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM bookings)").fetchone()
+                      "(SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || TOTAL(julianday(start) + 7 * julianday(end)) FROM bookings), "
+                      "(SELECT COALESCE(GROUP_CONCAT(last_try || COALESCE(error,'')),'') FROM calendars)").fetchone()
     return "-".join(str(x) for x in r)
 
 
@@ -104,8 +84,11 @@ def overview():
         sent = c.execute("SELECT kind, COUNT(*), SUM(ok) FROM sent GROUP BY kind").fetchall()
         trail = c.execute("SELECT t.ts, t.jid, t.who, t.what, l.name, l.phone FROM trail t LEFT JOIN leads l ON l.jid=t.jid "
                           "WHERE COALESCE(l.hidden,0)=0 ORDER BY t.ts DESC LIMIT 60").fetchall()
-        bookings = c.execute("SELECT id, start, end, source, name, note, jid FROM bookings WHERE end>=? ORDER BY start",
-                             (_date(time.time() - 30 * 86400),)).fetchall()
+        bookings = c.execute("SELECT id, start, end, source, name, note, jid, uid IS NOT NULL FROM bookings WHERE end>=? "
+                             "ORDER BY start", (_date(time.time() - 30 * 86400),)).fetchall()
+        read = {r[0]: r[1:] for r in c.execute("SELECT name, last_try, last_ok, error FROM calendars")}
+        ahead = dict(c.execute("SELECT source, COUNT(*) FROM bookings WHERE uid IS NOT NULL AND end>? GROUP BY source",
+                               (_date(time.time()),)))
     keys = ("jid", "phone", "name", "stage", "status", "first_ts", "last_in_ts", "last_out_ts", "reported", "followup_ts",
             "summary", "info", "note", "instruction", "cost_usd", "last_text", "last_role", "n_msgs", "stage_lock",
             "strikes", "blocked_until", "flag_reason")
@@ -115,11 +98,14 @@ def overview():
         d["info"] = json.loads(d["info"]) if d["info"] else {}
         d["last_text"] = " ".join((d["last_text"] or "").split())[:160]   # the list shows one line anyway
         d["waiting"] = d["last_role"] == "prospect"            # their message is the newest: someone owes a reply
-        if d["status"] == "blocked" and d["blocked_until"] and d["blocked_until"] < time.time():
-            d["status"] = "active"                             # the 24 h block ran out; the plugin clears it on their next message
+        d["status"] = _status(d["status"], d["blocked_until"])
         leads.append(d)
     return {"unit": UNIT, "settings": settings, "leads": leads, "now": time.time(), "rev": revision(),
-            "bookings": [dict(zip(("id", "start", "end", "source", "name", "note", "jid"), b)) for b in bookings],
+            "deal_fields": {key: label for key, (label, _) in DEAL_FIELDS.items()},
+            "bookings": [{**dict(zip(("id", "start", "end", "source", "name", "note", "jid"), b)), "synced": bool(b[7])}
+                         for b in bookings],
+            "calendars": [{"name": n, "bookings": ahead.get(n, 0),
+                           **dict(zip(("last_try", "last_ok", "error"), read.get(n, (None, None, ""))))} for n in CALENDARS],
             "sent": {k: {"n": n, "ok": ok or 0} for k, n, ok in sent},
             "cost_idr": round(sum(l["cost_usd"] or 0 for l in leads) * IDR_PER_USD), "today": _date(time.time()),
             "trail": [{"ts": t, "jid": j, "who": w, "what": x, "name": n, "phone": p} for t, j, w, x, n, p in trail]}
@@ -141,12 +127,11 @@ def save_settings(body):
     with _db() as c:
         if "instruction" in body:
             c.execute("INSERT OR REPLACE INTO settings VALUES ('instruction', ?)", (str(body["instruction"])[:1500].strip(),))
-            c.execute("INSERT INTO trail VALUES (?,?,?,?)", (time.time(), "", WHO,
-                      "arahan umum diubah: " + (str(body["instruction"]).strip()[:160] or "(dikosongkan)")))
+            _trail(c, "", WHO, "arahan umum diubah: " + (str(body["instruction"]).strip()[:160] or "(dikosongkan)"))
         if "bot_on" in body:
             on = bool(body["bot_on"])
             c.execute("INSERT OR REPLACE INTO settings VALUES ('bot_on', ?)", ("1" if on else "0",))
-            c.execute("INSERT INTO trail VALUES (?,?,?,?)", (time.time(), "", WHO, f"admin otomatis {'dinyalakan' if on else 'dimatikan'}"))
+            _trail(c, "", WHO, f"admin otomatis {'dinyalakan' if on else 'dimatikan'}")
     return {"ok": True}
 
 
@@ -157,7 +142,7 @@ def update_lead(body):
     with _db() as c:
         if not jid or not c.execute("SELECT 1 FROM leads WHERE jid=?", (jid,)).fetchone():
             return None
-        log = lambda what: c.execute("INSERT INTO trail VALUES (?,?,?,?)", (time.time(), jid, WHO, what))
+        log = lambda what: _trail(c, jid, WHO, what)
         old_note, old_instr = c.execute("SELECT COALESCE(note,''), COALESCE(instruction,'') FROM leads WHERE jid=?", (jid,)).fetchone()
         if "note" in body and str(body["note"])[:2000] == old_note:
             body = {k: v for k, v in body.items() if k != "note"}              # unchanged: no trail entry
@@ -186,33 +171,51 @@ def update_lead(body):
 
 
 def booking(body):
-    """Add or remove a booked stay. The admin reads these (dates only) to tell prospects what is taken."""
-    import datetime as dt
+    """Add or remove a booked stay (end = check-out day). The admin reads these (dates only) to tell prospects what
+    is taken. A stay that overlaps another one is refused."""
     with _db() as c:
         if body.get("action") == "delete":
             try:
                 bid = int(body.get("id") or 0)
             except (ValueError, TypeError, OverflowError):
                 return None
-            r = c.execute("SELECT start, end, source FROM bookings WHERE id=?", (bid,)).fetchone()
+            r = c.execute("SELECT start, end, source, uid FROM bookings WHERE id=?", (bid,)).fetchone()
             if not r:
                 return None
+            if r[3] is not None:
+                return {"ok": False, "error": f"Booking ini dari kalender {r[2]}, batalkan atau ubah di sana"}
             c.execute("DELETE FROM bookings WHERE id=?", (bid,))
-            c.execute("INSERT INTO trail VALUES (?,?,?,?)", (time.time(), "", "Pemilik", f"booking {r[0]} s/d {r[1]} ({r[2]}) dihapus"))
+            _trail(c, "", WHO, f"booking {r[0]} s/d {r[1]} ({r[2]}) dihapus")
             return {"ok": True}
         try:
-            s, e = dt.date.fromisoformat(str(body.get("start"))), dt.date.fromisoformat(str(body.get("end")))
+            s, e = date.fromisoformat(str(body.get("start"))), date.fromisoformat(str(body.get("end")))
         except ValueError:
             return None
-        if e < s:
+        if e <= s:
             return None
         src = str(body.get("source") or "lain")[:30]
         jid = body.get("jid") or None
-        clash = c.execute("SELECT start, end, source FROM bookings WHERE start<? AND end>?", (e.isoformat(), s.isoformat())).fetchall()
+        c.execute("BEGIN IMMEDIATE")             # so that two requests can't both find the dates free
+        clash = c.execute("SELECT id, start, end, source, name, uid IS NOT NULL FROM bookings WHERE start<? AND end>? "
+                          "ORDER BY start", (e.isoformat(), s.isoformat())).fetchall()
+        if clash:
+            day = lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}"
+            return {"ok": False, "error": "Bentrok dengan booking " + ", ".join(f"{day(a)} s/d {day(b)} ({x})" for _, a, b, x, _, _ in clash),
+                    "clash": [{"id": i, "start": a, "end": b, "source": x, "name": n, "synced": bool(u)}
+                              for i, a, b, x, n, u in clash]}
         c.execute("INSERT INTO bookings(start, end, source, name, note, jid, created) VALUES (?,?,?,?,?,?,?)",
                   (s.isoformat(), e.isoformat(), src, str(body.get("name") or "")[:80], str(body.get("note") or "")[:300], jid, time.time()))
-        c.execute("INSERT INTO trail VALUES (?,?,?,?)", (time.time(), jid or "", "Pemilik", f"booking {s} s/d {e} dicatat ({src})"))
-    return {"ok": True, "clash": [f"{a} s/d {b} ({x})" for a, b, x in clash]}
+        _trail(c, jid or "", WHO, f"booking {s} s/d {e} dicatat ({src})")
+    return {"ok": True}
+
+
+def bookings_feed():
+    """The owners' own bookings as an iCal file, for Airbnb and the like to block those nights. No names, and nothing
+    that came from a calendar (it would be sent back to where it came from)."""
+    with _db() as c:
+        rows = c.execute("SELECT id, created, start, end FROM bookings WHERE uid IS NULL AND end>start AND end>? ORDER BY start",
+                         (_date(time.time() - 30 * 86400),)).fetchall()
+    return ical.feed([(f"{i}-{int(made or 0)}@wa-admin", s, e) for i, made, s, e in rows], time.time()).encode()
 
 
 def send_owner(body):
@@ -234,5 +237,133 @@ def send_owner(body):
         c.execute("INSERT INTO sent VALUES (?,?,?,?,?)", (time.time(), jid, "owner", int(ok), err))
         if ok:
             c.execute("INSERT INTO msgs VALUES (?,?,?,?)", (jid, time.time(), "owner", text))
-            c.execute("INSERT INTO trail VALUES (?,?,?,?)", (time.time(), jid, WHO, "kirim pesan dari halaman leads"))
+            _trail(c, jid, WHO, "kirim pesan dari halaman leads")
     return {"ok": ok, "error": err}
+
+
+# --- numbers, export, search -----------------------------------------------------------------------------
+def _ratio(part, whole):
+    return round(part / whole, 3) if whole else None
+
+
+def stats(days=30):
+    """The leads that first wrote in the last `days` days (test and hidden ones left out): how far they got, how
+    fast they were answered and what they cost; and the nights booked in this and the next two months."""
+    now = datetime.now(ZONE)
+    first_day = now.date() - timedelta(days - 1)
+    since = datetime.combine(first_day, datetime.min.time(), ZONE).timestamp()
+    months = [date(now.year + (now.month - 1 + i) // 12, (now.month - 1 + i) % 12 + 1, 1) for i in range(4)]
+    with _db() as c:
+        rows = c.execute(
+            "SELECT l.jid, l.phone, l.note, l.first_ts, l.stage, l.reported, l.booking_ts, l.status, l.cost_usd, "
+            "(SELECT MIN(ts) FROM msgs r WHERE r.jid=l.jid AND r.ts>=p.ts AND r.role IN ('admin','owner','follow-up')) - p.ts "
+            "FROM leads l LEFT JOIN (SELECT jid, MIN(ts) AS ts FROM msgs WHERE role='prospect' GROUP BY jid) p ON p.jid=l.jid "
+            "WHERE COALESCE(l.hidden,0)=0 AND l.first_ts>=?", (since,)).fetchall()
+        booked = c.execute("SELECT start, end FROM bookings WHERE end>? AND start<?",
+                           (months[0].isoformat(), months[3].isoformat())).fetchall()
+    per_day = {(first_day + timedelta(i)).isoformat(): 0 for i in range(days)}
+    levels, waits, cost = [], [], 0.0
+    for jid, phone, note, first_ts, stage, reported, booking_ts, status, usd, wait in rows:
+        if storage.is_test(jid, phone, note, OWNERS):
+            continue
+        day = _date(first_ts)
+        per_day[day] = per_day.get(day, 0) + 1
+        # each step includes the ones after it, so a won lead also counts as warm, hot and deal
+        levels.append(max(STAGES.index(stage) if stage in STAGES else 0, STAGES.index(reported) if reported in STAGES else 0,
+                          3 if booking_ts else 0, 4 if status == "won" else 0))
+        cost += usd or 0
+        if wait is not None:
+            waits.append(wait)
+    funnel = {name: sum(1 for x in levels if x >= i) for i, name in enumerate(("new", "warm", "hot", "deal", "won"))}
+    nights = set()                        # a set: two calendars often hold the same night
+    for start, end in booked:
+        night = max(date.fromisoformat(start), months[0])
+        while night < min(date.fromisoformat(end), months[3]):
+            nights.add(night)
+            night += timedelta(1)
+    total = cost * IDR_PER_USD
+    return {"days": days, "from": first_day.isoformat(), "to": now.date().isoformat(),
+            "new_per_day": [{"date": d, "leads": n} for d, n in sorted(per_day.items())],
+            "funnel": funnel,
+            "conversion": {f"{a}_to_{b}": _ratio(funnel[b], funnel[a])
+                           for a, b in (("new", "warm"), ("warm", "hot"), ("hot", "deal"), ("deal", "won"))},
+            "first_reply_median_s": round(statistics.median(waits)) if waits else None,
+            "cost_idr": {"total": round(total), "per_lead": round(total / funnel["new"]) if funnel["new"] else None,
+                         "per_won": round(total / funnel["won"]) if funnel["won"] else None},
+            "nights_booked": [{"month": f"{m:%Y-%m}", "nights": sum(1 for n in nights if (n.year, n.month) == (m.year, m.month)),
+                               "days": (months[i + 1] - m).days} for i, m in enumerate(months[:3])]}
+
+
+def _cell(value):
+    """A spreadsheet runs a cell that starts like a formula, and a prospect chooses their own display name."""
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else text
+
+
+def export_csv(days=None, stage="", status=""):
+    """The leads as CSV (UTF-8 with BOM, for Excel), or None for an unknown stage or status. `days` keeps those
+    with a message from the prospect in that many days."""
+    if stage not in ("", *STAGES) or status not in ("", *STATUSES):
+        return None
+    since = time.time() - days * 86400 if days else 0
+    with _db() as c:
+        rows = c.execute(
+            "SELECT l.jid, l.name, l.phone, l.note, l.stage, COALESCE(l.status,'active'), l.blocked_until, l.summary, l.info, "
+            "l.cost_usd, COALESCE(m.first, l.first_ts), COALESCE(m.last, l.last_in_ts) FROM leads l "
+            "LEFT JOIN (SELECT jid, MIN(ts) AS first, MAX(ts) AS last FROM msgs GROUP BY jid) m ON m.jid=l.jid "
+            "WHERE COALESCE(l.hidden,0)=0 AND COALESCE(l.last_in_ts, l.first_ts, 0)>=? "
+            "ORDER BY COALESCE(l.last_in_ts, l.first_ts) DESC", (since,)).fetchall()
+    fields = [("needs", "Kebutuhan"), ("duration", "Durasi"), ("move_in", "Masuk"), ("people", "Orang"), ("survey", "Survei"),
+              ("price_talk", "Harga/nego"), ("next_step", "Langkah"), ("source", "Tau dari"), ("lang", "Bahasa")]
+    fields += [(key, f"Deal: {label}") for key, (label, _) in DEAL_FIELDS.items()]
+    when = lambda ts: f"{datetime.fromtimestamp(ts, ZONE):%Y-%m-%d %H:%M}" if ts else ""
+    out = io.StringIO()
+    write = csv.writer(out).writerow
+    write(_cell(x) for x in ["Nama", "Telepon", "Tahap", "Status", "Chat pertama", "Pesan terakhir", "Ringkasan",
+                             *[label for _, label in fields], "Biaya AI (Rp)"])
+    for jid, name, phone, note, lead_stage, lead_status, until, summary, info, usd, first, last in rows:
+        lead_status = _status(lead_status, until)
+        if (storage.is_test(jid, phone, note, OWNERS) or stage not in ("", lead_stage)
+                or status not in ("", lead_status)):
+            continue
+        info = json.loads(info) if info else {}
+        phone = phone or ""
+        if phone.startswith(CC):           # with a space Excel keeps it as text instead of 6.28E+12
+            phone = f"{CC} {phone[len(CC):]}"
+        write(_cell(x) for x in [name, phone, lead_stage, lead_status, when(first), when(last), summary,
+                                 *[info.get(key) for key, _ in fields], round((usd or 0) * IDR_PER_USD)])
+    return out.getvalue().encode("utf-8-sig")
+
+
+def _snippet(text, q):
+    text = " ".join((text or "").split())
+    start = max(text.lower().find(q.lower()) - 40, 0)
+    cut = text[start:start + 120]
+    return ("..." if start else "") + cut + ("..." if start + 120 < len(text) else "")
+
+
+def search(q):
+    """Leads whose name, number or messages contain `q`, newest first, at most 50."""
+    q = q.strip()[:100]
+    if not q:
+        return {"results": []}
+    like = "%" + re.sub(r"([\\%_])", r"\\\1", q) + "%"
+    digits = re.sub(r"[\s+().-]", "", q)
+    number = None
+    if digits.isdigit() and len(digits) >= 4:             # "0812-3456" is stored as 628123456
+        number = f"%{CC + digits[1:] if digits.startswith('0') else digits}%"
+    with _db() as c:
+        rows = c.execute(
+            "SELECT l.jid, l.name, l.phone, l.stage, COALESCE(l.status,'active'), l.blocked_until, h.ts, h.role, h.text "
+            "FROM leads l LEFT JOIN (SELECT jid, MAX(ts) AS ts, role, text FROM msgs WHERE text LIKE ?1 ESCAPE '\\' "
+            "GROUP BY jid) h ON h.jid=l.jid "
+            "WHERE COALESCE(l.hidden,0)=0 AND (h.jid IS NOT NULL OR l.name LIKE ?1 ESCAPE '\\' OR l.phone LIKE ?2) "
+            "ORDER BY COALESCE(h.ts, l.last_in_ts, l.first_ts) DESC LIMIT 50", (like, number)).fetchall()
+        results = []
+        for jid, name, phone, stage, status, until, ts, role, text in rows:
+            if ts is None:                # found by name or number: show the latest message
+                ts, role, text = c.execute("SELECT ts, role, text FROM msgs WHERE jid=? ORDER BY ts DESC LIMIT 1",
+                                           (jid,)).fetchone() or (None, None, "")
+            results.append({"jid": jid, "name": name, "phone": phone, "stage": stage, "status": _status(status, until),
+                            "ts": ts, "role": role, "snippet": _snippet(text, q)})
+    return {"results": results}
