@@ -26,11 +26,11 @@ TODO: 10-30 pertanyaan paling sering + jawabannya, satu baris masing-masing.
 
 ## Troubleshooting
 TODO: masalah umum dan langkah yang boleh dikasih ke pelanggan, urut dari yang paling gampang.
-- {MASALAH}: 1) ... 2) ... Kalau belum beres → eskalasi.
+- {MASALAH}: 1) ... 2) ... Kalau belum beres, eskalasi.
 
 ## Eskalasi ke tim
 - Langsung eskalasi (bilang diteruskan ke tim, rangkum masalahnya): TODO (misal: uang udah kepotong tapi gagal, barang rusak, akun kebobol, ancaman/komplain keras, minta refund).
-- Pas eskalasi: rangkum satu bubble yang jelas (masalah, nomor pesanan, kapan) dan bilang kapan biasanya tim bales (TODO jam kerja). Malam → tim bales pagi.
+- Pas eskalasi: rangkum satu bubble yang jelas (masalah, nomor pesanan, kapan) dan bilang kapan biasanya tim bales (TODO jam kerja). Kalau malam, tim bales pagi.
 - Jangan janjiin hasil (refund/ganti) - tim yang mutusin per kasus.
 
 ## Refund, garansi & kebijakan

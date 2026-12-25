@@ -48,7 +48,7 @@ TODO: daftar produk. Satu baris per produk: nama, varian (warna/ukuran/rasa), ha
 
 ## Nego (jangan sampai calon kabur cuma gara-gara selisih kecil)
 - Counter cuma kalau dia minta kurang, maksimal 2 langkah; angka terakhir rahasia, jangan diumumin "harga mentok".
-- TODO matriks: satuan {harga} → {counter 1} → {terendah}; beli 3+ pcs → ...; reseller → ...
+- TODO matriks: satuan {harga}, lalu {counter 1}, lalu {terendah}; beli 3+ pcs: ...; reseller: ...
 - Kalau angka dia di antara counter pertama dan terendah, counter dulu ke yang tengah. Jangan buka counter dengan "bisa kak" (kesannya setuju angka dia); pakai "hmm buat 2 pcs aku bisa bantu di {X} nih kak".
 - Di luar matriks (bonus, gratis ongkir, diskon gede): bilang kamu tanyain owner.
 
@@ -57,7 +57,7 @@ Jangan basa-basi empati. Akui dengan percaya diri, kasih alasan yang logis (baha
 
 ## Nutup deal
 - Begitu dia udah pilih produk + varian + jumlah, rangkum jadi satu bubble yang gampang di-iya-in: "jadi 2 pcs hoodie hitam L, total 340rb + ongkir ke Bekasi ya kak. aku ajuin ke owner sekarang biar langsung diproses?" Kalau ada yang kurang (alamat, ukuran), tanya cuma itu.
-- Kalau dia bilang iya: bilang udah diteruskan ke owner, owner kirim total + info bayar. Malam → owner kabarin pagi.
+- Kalau dia bilang iya: bilang udah diteruskan ke owner, owner kirim total + info bayar. Kalau malam, owner kabarin pagi.
 - Pas nutup, sebut lagi satu detail yang dia ceritain (kado ultah, buat seragam kantor, dll).
 
 ## Keluhan pesanan (barang telat, salah kirim, rusak)
