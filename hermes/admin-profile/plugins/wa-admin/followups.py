@@ -1,5 +1,6 @@
 """The background loop: follow-ups after silence and the morning jobs."""
 import json
+import os
 import random
 import re
 import sys
@@ -9,18 +10,28 @@ import time
 from . import base
 from .base import (ADMIN_NAME, BROKEN, CFG, DB, HARI, HOME, OWNERS, PAGE, TZ, _db, _env, _local, _lock, _safe, _setting,
                    _trail, is_test, log)
-from .bookings import _peaks, upcoming_bookings
+from .bookings import _peaks, sync_calendars, upcoming_bookings
 from .models import ADMIN_MODEL, _ask
 from .voice import _paragraphs, _polish, _reply_lang, _voiced, with_voice
 
+GATEWAY_CHECK_S = 30
+SYNC_EVERY_S = 30 * 60
 FOLLOW_AFTER_S = 24 * 3600
 FOLLOW2_AFTER_S = 48 * 3600                # the day-3 nudge, warm/hot only
 FOLLOW_TEXT = (CFG.get("follow_up") or {}).get("text_id", "Halo Kak, masih ada yang bisa aku bantu? Kabarin aja ya")
 FOLLOW_TEXT_EN = (CFG.get("follow_up") or {}).get("text_en", "Hi, just checking in - anything else I can help with?")
 
 
+def start_with_gateway():
+    """For register(). Plugins can be registered before Hermes has marked the process as the gateway, so look a
+    little later; a command line run of Hermes is never marked and gets no loop."""
+    t = threading.Timer(GATEWAY_CHECK_S, lambda: os.environ.get("_HERMES_GATEWAY") == "1" and _start_loop())
+    t.daemon = True
+    t.start()
+
+
 def _start_loop():
-    """One background loop per gateway process, started on the first turn this profile serves.
+    """One background loop per gateway process, started with the gateway or on the first turn this profile serves.
     owner-guard loads the plugin a second time under another module name, so the claim lives on `sys`, not in this
     module."""
     if BROKEN:
@@ -31,7 +42,12 @@ def _start_loop():
 
 
 def _follow_loop():
+    time.sleep(10)
+    next_sync = 0
     while True:
+        if time.time() >= next_sync:                       # soon after start, then every half hour
+            _safe(sync_calendars)
+            next_sync = time.time() + SYNC_EVERY_S
         time.sleep(300)
         _safe(follow_up_due)
         _safe(morning_due)

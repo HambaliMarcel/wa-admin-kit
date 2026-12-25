@@ -72,7 +72,15 @@ peak_calendar:
   enabled: true
   note: "harian Rp470 rb/malam, lihat aturan nego peak"
 
-# Shown at the top of the web page.
+# Other booking calendars to read every 30 minutes, so that the admin knows which nights are taken. The address is the
+# iCal export link of the listing (Airbnb: Calendar, Availability, Connect calendars).
+# calendars:
+#   - name: Airbnb
+#     url: https://www.airbnb.com/calendar/ical/...
+#   - name: Booking.com
+#     url: https://ical.booking.com/v1/export?t=...
+
+# Shown on the leads page.
 page:
   name: Apartemen Arunika Park 1BR Furnished, lantai 17
   where: Jl. Melati Harapan No. 88, Sukasari, Kota Mandalasari

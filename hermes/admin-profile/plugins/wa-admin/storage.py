@@ -27,6 +27,7 @@ ADDED = {
         ("morning_ts", "REAL"),                  # the admin's own morning update to the prospect went out
         ("followup2_ts", "REAL"),                # the day-3 follow-up went out
     ),
+    "bookings": (("uid", "TEXT"),),              # the entry's id in a synced calendar; NULL = typed in by an owner
 }
 
 
@@ -45,6 +46,7 @@ def connect(path):
         -- taken nights: dates 'YYYY-MM-DD', end = check-out day, which is free for the next guest
         CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY, start TEXT, end TEXT, source TEXT, name TEXT,
             note TEXT, jid TEXT, created REAL);
+        CREATE TABLE IF NOT EXISTS calendars(name TEXT PRIMARY KEY, last_try REAL, last_ok REAL, error TEXT);
     """)
     for table, columns in ADDED.items():
         have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}

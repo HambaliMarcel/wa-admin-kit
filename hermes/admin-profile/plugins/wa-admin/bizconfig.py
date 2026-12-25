@@ -23,6 +23,7 @@ SCHEMA = {
     "follow_up": {"text_id": "text", "text_en": "text"},
     "peak_calendar": {"enabled": "bool", "note": "text"},
     "page": {"name": "text", "where": "text", "price": "text", "listing": "text"},
+    "calendars": [{"name": "text", "url": "text"}],
 }
 
 
@@ -113,6 +114,17 @@ def validate(data):
     if not cfg.get("owners") or not all(o.get("phone") for o in cfg["owners"]):
         errors.append("owners: list at least one owner, each with a phone")
     cfg["owners"] = [o for o in cfg.get("owners") or [] if o.get("phone")]
+    named, seen = [], set()
+    for i, cal in enumerate(cfg.get("calendars") or [], 1):
+        if not cal.get("name") or cal["name"] in seen:
+            warnings.append(f"calendars[{i}]: needs a name of its own, ignored")
+            continue
+        cal.setdefault("url", "")          # kept, so that the leads page shows the error and its bookings stay
+        if not cal["url"].startswith("https://"):
+            warnings.append(f"calendars[{i}].url: must start with https://")
+        seen.add(cal["name"])
+        named.append(cal)
+    cfg["calendars"] = named
     return cfg, errors, warnings
 
 

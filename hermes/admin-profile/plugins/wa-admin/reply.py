@@ -8,7 +8,7 @@ from datetime import timedelta
 from . import base
 from .base import (CFG, HARI, PEAK, TZ, _clean_name, _db, _env, _local, _lock, _phone_of, _safe, _setting, _timers,
                    _trail, _whatsapp_dm, log)
-from .bookings import _peaks, upcoming_bookings
+from .bookings import CALENDARS, _peaks, upcoming_bookings
 from .followups import _start_loop
 from .funnel import classify
 from .voice import _paragraphs, _polish, _reply_lang, _style, _voiced, with_voice
@@ -82,8 +82,8 @@ def on_pre_llm_call(user_message=None, platform="", sender_id="", **kwargs):
                             f"malam peak {p['nights'][0][8:]}/{p['nights'][0][5:7]} s/d {p['nights'][-1][8:]}/{p['nights'][-1][5:7]}"
                             for p in peaks) if peaks else "tidak ada dalam 4 bulan ke depan"))
     booked = upcoming_bookings()
-    if booked or PEAK.get("enabled"):
-        notes.append("Tanggal yang SUDAH terisi (jangan ditawarkan): "
+    if booked or PEAK.get("enabled") or CALENDARS:
+        notes.append("Tanggal yang SUDAH terisi (jangan ditawarkan; di hari check-out tamu baru sudah bisa check-in): "
                      + ("; ".join(booked) if booked else "belum ada yang tercatat"))
     lang = _reply_lang(jid, instr)
     if lang != "Indonesia":

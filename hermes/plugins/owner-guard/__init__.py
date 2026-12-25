@@ -364,3 +364,8 @@ def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
     ctx.register_hook("transform_llm_output", on_transform_llm_output)
     ctx.register_hook("post_api_request", on_post_api_request)
+    # the admin's background loop (calendars, follow-ups) must not wait for the first chat
+    try:
+        _admin_plugin().start_with_gateway()
+    except Exception as e:
+        log.error("owner-guard: the admin's background loop did not start: %r", e)
