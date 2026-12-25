@@ -1,14 +1,15 @@
-# Setup (written for Claude Code)
+# Setup
 
-You are setting up a WhatsApp admin for the person you're working with (here called "the owner"). Work through the
-steps in order and check each one before moving on.
+Last updated: 25 December 2026
 
-The steps ask the owner only for:
+Work through the steps in order and check each one before moving on. "The owner" is whoever the business belongs to. If
+that is you, do it all yourself; if you are a coding agent doing this for them, ask them only for:
+
 - their Anthropic API key, which they paste into a file themselves;
 - the WhatsApp QR scan;
 - the business interview in step 6.
 
-Never print, commit or echo the API key.
+Never print, commit or repeat the API key.
 
 The shell commands below are Windows PowerShell. On macOS or Linux, use the matching paths: `HERMES_HOME` is usually
 `~/.hermes`, so check `hermes --help` or Hermes' docs.
@@ -47,7 +48,7 @@ Check: `hermes` starts and answers a message in the CLI.
 ## 2. Pair WhatsApp
 
 Run `hermes whatsapp`, or `hermes gateway setup`, whichever this Hermes version has. Show the owner the QR code and
-have them scan it with the bot phone: WhatsApp → Linked devices.
+have them scan it with the bot phone: WhatsApp, Settings, Linked devices.
 
 Check: the gateway log shows WhatsApp connected.
 
@@ -68,28 +69,25 @@ change by hand:
 
 **Re-apply this after every Hermes update.**
 
-## 4. Create the admin profile
+## 4. Copy the kit into Hermes
 
 The profile name used throughout is `admin`. If you pick another, set the environment variable
 `WA_ADMIN_PROFILE=<name>` for the gateway process and for `web/server.py`, and use that name in the routes.
 
 ```powershell
 hermes profile create admin            # or create $H\profiles\admin by hand if the CLI differs
-Copy-Item -Recurse -Force <kit>\hermes\admin-profile\* $H\profiles\admin\
-Copy-Item <kit>\hermes\admin-profile\.env.example $H\profiles\admin\.env      # owner pastes the API key into it
-Copy-Item <kit>\business.example.yaml $H\profiles\admin\business.yaml
+python <kit>\tools\setup.py --hermes-home $H --dry-run      # look first
+python <kit>\tools\setup.py --hermes-home $H
 ```
 
-The persona files (`SOUL.md`, `VOICE.md`, `STYLE.md`) come in step 6.
+It copies the plugins and skills, creates the files the owner edits (`business.yaml`, `.env`, the persona) when they are
+missing, and prints what is left to do. Run it again after every update of the kit: a changed plugin file is saved next
+to itself first, and the owner's files are never touched. The owner pastes the API key into `$H\profiles\admin\.env`.
 
 ## 5. Wire up the default profile (owners vs everyone else)
 
-```powershell
-Copy-Item -Recurse <kit>\hermes\plugins\owner-guard $H\plugins\
-Copy-Item -Recurse <kit>\hermes\skills\admin, <kit>\hermes\skills\back $H\skills\
-```
-
-Merge `hermes/config-snippets.yaml` into `$H\config.yaml`, and the WhatsApp lines at its bottom into `$H\.env`.
+`setup.py` prints the lines Hermes' own `config.yaml` still needs. Merge them, and the WhatsApp lines at the bottom of
+`hermes/config-snippets.yaml` into `$H\.env`.
 
 - **Merge, don't paste a second copy of a key.** YAML keeps only the last `gateway:` or `platforms:` block, and a
   duplicate once silently emptied all routes.
@@ -98,7 +96,7 @@ Merge `hermes/config-snippets.yaml` into `$H\config.yaml`, and the WhatsApp line
 
 Fill in `business.yaml`: `owners`, `bot_phone`, `admin_name`, `brand`, `offer`. Step 6 fills the rest.
 
-Check: `python -c "import yaml; yaml.safe_load(open(r'$H\config.yaml'))"` parses, and the routes show up once in it.
+Check: `python <kit>\tools\check.py --hermes-home $H`. It changes nothing and names every item that is still open.
 
 ## 6. Write the persona (the important part)
 
@@ -133,15 +131,11 @@ Rules for the SOUL, learned the hard way:
 - Give examples of a right and a wrong reply where tone matters: complaints, "mahal amat", the first greeting.
 - Don't put owner names into replies unless the customer asks for them.
 
-## 7. Check offline, then simulate
+## 7. Check, then simulate
 
-```powershell
-python <kit>\tests\test_offline.py
-```
+`python <kit>\tools\check.py --hermes-home $H` must end with `All OK`.
 
-It must end with `all N checks passed`.
-
-Then run real conversations against the persona without WhatsApp. This costs API money, about Rp1,000–1,500 per
+Then run real conversations against the persona without WhatsApp. This costs API money, about Rp1.000 to Rp1.500 per
 chat, so tell the owner first.
 
 ```powershell
@@ -181,11 +175,20 @@ $env:WA_ADMIN_HOME = "$H\profiles\admin"
 python <kit>\web\server.py           # http://127.0.0.1:8750
 ```
 
-- **No login.** Keep it on 127.0.0.1.
-- To open it from a phone, use Tailscale or another private network with `--host 0.0.0.0`. Never expose it to the
-  internet: anyone who can open it can message customers from the bot.
+- It answers on this PC only. `python <kit>\tools\demo.py` shows the same page with made-up chats.
+- To open it from a phone, use Tailscale or another private network, set `WA_ADMIN_TOKEN` to a random text of at least 16
+  characters and start it with `--host 0.0.0.0`. The page then asks for the token once. Never put the page on the
+  internet: whoever gets in can write to customers as the owner.
 - Set `page_url` in `business.yaml` to the address the owners will actually open; it goes into their notices.
 - Autostart: Task Scheduler (Windows), launchd or systemd. Set `WA_ADMIN_HOME` in the task.
+
+**Booking calendars (rentals).** Put the iCal export address of each listing under `calendars` in `business.yaml`. The
+first read is within a minute after the gateway starts, then every 30 minutes, and the Booking page shows when it last
+worked. Delete bookings that were typed in by hand from the same listing, or they show twice.
+
+The other way round, Airbnb and Booking.com can read the owner's own bookings from the address on the Booking page. They
+fetch it from the internet, so it has to be reachable over https. Publish only the path `/api/leads/bookings.ics` through a
+tunnel or reverse proxy, never the page itself, with `WA_ADMIN_TOKEN` set and the public name given with `--allow-host`.
 
 ## 10. Rental only: peak calendar
 
