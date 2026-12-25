@@ -10,11 +10,11 @@ prospect side is played by Sonnet. Usage of the admin's own model calls is count
   python run_sim.py R1 3 7        # only scenarios 3 and 7
   python summarize.py R1          # cost and outcome per chat
 """
-import json, os, sys, time, types, importlib.util
+import json, os, re, sys, time, types, importlib.util
 from pathlib import Path
 import anthropic
 sys.stdout.reconfigure(encoding="utf-8")
-H = Path(os.environ.get("HERMES_HOME") or Path.home() / "AppData/Local/hermes")
+H = Path(os.environ.get("HERMES_HOME") or Path.home() / ("AppData/Local/hermes" if os.name == "nt" else ".hermes"))
 PROFILE = H / "profiles" / os.environ.get("WA_ADMIN_PROFILE", "admin")
 sys.path.insert(0, str(H / "hermes-agent"))
 sys.path.insert(0, str(Path(__file__).parent))
@@ -31,7 +31,7 @@ OUT = Path(__file__).parent / ROUND
 OUT.mkdir(exist_ok=True)
 MAX_TURNS = 16
 ADMIN_MODEL = os.environ.get("SIM_MODEL", "claude-sonnet-5-5")
-PRICE = {"sonnet": (2.0, 10.0, 0.20, 2.50), "haiku": (0.10, 0.50, 0.01, 0.125)}   # in, out, cache read, cache write per MTok
+PROSPECT_MODEL = os.environ.get("SIM_PROSPECT_MODEL", "claude-sonnet-5-5")
 
 # --- count every admin-side model call (draft, voice pass, classifier) -------------------------------------
 USAGE = []
@@ -64,7 +64,9 @@ if os.environ.get("SIM_EFFORT"):
     s.ADMIN_EFFORT = os.environ["SIM_EFFORT"]
 client = anthropic.Anthropic(api_key=KEY)
 
-SIM_SYSTEM = "Kamu memerankan " + SC.CONTEXT.replace("{", "{{").replace("}", "}}") + """ Tetap di peran, realistis kayak orang beneran di WhatsApp: singkat, typo wajar,
+# the seller / customer-service starters name the business with a placeholder: take it from business.yaml
+CONTEXT = re.sub(r"\{NAMA_(?:TOKO|BISNIS)\}", lambda m: s.BRAND or m.group(0), SC.CONTEXT)
+SIM_SYSTEM = "Kamu memerankan " + CONTEXT.replace("{", "{{").replace("}", "}}") + """ Tetap di peran, realistis kayak orang beneran di WhatsApp: singkat, typo wajar,
 gaya sesuai persona. Jangan jelasin kalau kamu simulasi. Jangan nulis atas nama admin.
 
 Persona: {persona}
@@ -84,7 +86,7 @@ def prospect_turn(sc, convo):
     if not msgs or msgs[0]["role"] == "assistant":
         msgs.insert(0, {"role": "user", "content": "(mulai chat duluan ke admin)"})
     _tag[0] = "sim"
-    r = client.messages.create(model="claude-sonnet-5-5", max_tokens=1500, output_config={"effort": "low", "format": {"type": "json_schema", "schema": SIM_SCHEMA}},
+    r = client.messages.create(model=PROSPECT_MODEL, max_tokens=1500, output_config={"effort": "low", "format": {"type": "json_schema", "schema": SIM_SCHEMA}},
                                system=SIM_SYSTEM.format(**sc), messages=msgs)
     return json.loads("".join(b.text for b in r.content if b.type == "text"))
 
@@ -161,19 +163,17 @@ def run(sc):
         b["calls"] += 1
         for k in ("inp", "out", "cr", "cw"):
             b[k] += u[k]
-        pi, po, pr, pw = PRICE["sonnet" if "sonnet" in u["model"] else "haiku"]
-        cost = (u["inp"] * pi + u["out"] * po + u["cr"] * pr + u["cw"] * pw) / 1e6
+        cost = s.usd(u["model"], u["inp"], u["out"], u["cr"], u["cw"])
         b["usd"] += cost
         usd += cost
     res = dict(n=n, tag=sc["tag"], jid=jid, turns=len(log), stage=lead[0], status=lead[1], strikes=lead[2],
-               info=json.loads(lead[3] or "{}"), usage=by, usd=usd, idr=round(usd * 16500), outbox=list(OUTBOX), log=log)
+               info=json.loads(lead[3] or "{}"), usage=by, usd=usd, rate=s.IDR_PER_USD, idr=round(usd * s.IDR_PER_USD), outbox=list(OUTBOX), log=log)
     (OUT / f"{n:02d}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"[{n:02d}] done: {len(log)} turns, stage {lead[0]}, status {lead[1]}, ~Rp{res['idr']}\n")
     return res
 
 
 if __name__ == "__main__":
-    from concurrent.futures import ThreadPoolExecutor
     todo = [sc for sc in SCENARIOS if not ONLY or sc["n"] in ONLY]
     for sc in todo:            # sequential: the plugin keeps per-process state (timers, usage tag)
         try:

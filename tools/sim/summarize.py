@@ -16,7 +16,7 @@ if rows:
         for k, v in r["usage"].items():
             a = allu.setdefault(k, dict(calls=0, inp=0, out=0, cr=0, cw=0, usd=0.0))
             for kk in a: a[kk] += v.get(kk, 0)
-            if "usd" not in v: a["usd"] += (v["inp"] * 0.10 + v["out"] * 0.50 + v["cr"] * 0.01 + v["cw"] * 0.125) / 1e6
+    rate = rows[-1].get("rate", 16500)
     for k, v in allu.items():
-        usd = v.get("usd", (v["inp"] * 0.10 + v["out"] * 0.50 + v["cr"] * 0.01 + v["cw"] * 0.125) / 1e6)
-        print(f"  {k:<9} {v['calls']} calls, in {v['inp']}, out {v['out']}, cache read {v['cr']}, cache write {v['cw']} -> Rp{usd*16500:.0f}")
+        usd = v["usd"]
+        print(f"  {k:<9} {v['calls']} calls, in {v['inp']}, out {v['out']}, cache read {v['cr']}, cache write {v['cw']} -> Rp{usd*rate:.0f}")
